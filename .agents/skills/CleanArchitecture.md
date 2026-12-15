@@ -11,6 +11,8 @@ metadata:
 
 Adapted from [wondelai/skills — clean-architecture](https://github.com/wondelai/skills/tree/main/clean-architecture) (upstream version 1.4.0, MIT), based on Robert C. Martin's Clean Architecture. This adaptation is standalone and deliberately avoids mandatory interfaces for internal collaborators.
 
+Project constraints in `AGENTS.md` (full record: `/cursor/stores/self/docs/architecture.md`) take precedence over this skill.
+
 ## Core Principle
 
 Source dependencies point toward business policy, not outward toward technical implementation details. Keep business rules independent of web frameworks, databases, queues and external providers while minimizing unnecessary abstractions.
@@ -41,7 +43,7 @@ Use abstraction where it protects a real architecture boundary, not at every met
 | Application service -> database repository | Trait/interface |
 | Application service -> object storage, message queue or external identity provider | Trait/interface |
 | Infrastructure adapter -> external library | Concrete SDK/client |
-| Module -> another module | Explicit public contract; concrete unless a trait has a specific benefit |
+| Module -> another module | Contracts crate; concrete unless a trait has a specific benefit |
 
 - Define ports in the consuming inner layer. Aggregate repository contracts can live in domain; use-case persistence contracts and other external I/O ports generally belong in application.
 - Implement ports in infrastructure. Use domain/application input, result and error types instead of external representations.
@@ -92,7 +94,7 @@ Use full boundaries where the separation matters; choose the simplest mechanism 
 - Test application behavior with focused fakes of infrastructure ports when useful.
 - Test actual infrastructure behavior with integration tests, including database constraints and transactions.
 - Test presentation for routing, input, authorization behavior and error mapping.
-- Ensure modules interact through their public APIs rather than private repositories or tables.
+- Ensure modules interact through contracts crates rather than private repositories or tables. Cross-module calls are in-process, not HTTP.
 - Avoid a service split or remote interface until a real deployment, scaling or isolation need exists.
 
 ## Common Mistakes

@@ -11,6 +11,8 @@ metadata:
 
 Adapted from [wondelai/skills — domain-driven-design](https://github.com/wondelai/skills/tree/main/domain-driven-design) (upstream version 1.4.0, MIT), based on Eric Evans's Domain-Driven Design. This adaptation is standalone and aligns with the companion `rust-architecture` and `clean-architecture` skills.
 
+Project constraints in `AGENTS.md` (full record: `/cursor/stores/self/docs/architecture.md`) take precedence over this skill.
+
 ## Core Principle
 
 Model software around the business rather than the database, transport or framework. Use shared domain language in requirements, code and tests. Architecture is a tool to preserve important business behavior, not a goal in itself.
@@ -31,7 +33,7 @@ A bounded context is a boundary within which a domain model has a consistent mea
 - Each module owns its persistence operations and business invariants. Other modules must not access its private repositories or mutate its tables directly.
 - Keep shared kernels small; avoid sharing internal domain models indiscriminately.
 - Translate external models at integration boundaries when needed to avoid leaking provider schemas into business logic. A simple mapping function is often sufficient; do not manufacture a separate anti-corruption layer for every integration.
-- Use straightforward synchronous calls between module public APIs when suitable. Avoid circular dependencies.
+- Use straightforward synchronous in-process calls between module public APIs (contracts crates) when suitable. Not HTTP. Avoid circular dependencies. Consumers must not depend on the implementing module.
 
 ## 3. Entities, Value Objects and Aggregates
 
