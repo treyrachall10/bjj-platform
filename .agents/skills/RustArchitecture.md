@@ -7,25 +7,25 @@ description: Use when organizing Rust and Axum backend modules, designing layere
 
 Adapted from [longzhi/rust-coding-standards — rust-architecture](https://github.com/longzhi/rust-coding-standards/blob/main/skills/rust-architecture/SKILL.md) for a domain-first modular monolith with selective dependency inversion.
 
+Project constraints in `AGENTS.md` (full record: `/cursor/stores/self/docs/architecture.md`) take precedence over this skill.
+
 ## Code Organization
 
-Organize by business capability first and technical layer second. A module owns its business rules, application operations, persistence and public contract. Use files or directories for each layer according to its size; do not create empty layers or one-file directories merely for symmetry.
+Organize by business capability first and technical layer second. Use a Cargo workspace. A module owns its business rules, application operations, and persistence. When another module must call it, put the public contract (interfaces, DTOs, public errors) in a **separate workspace crate**; consumers depend on that crate, not the implementing module. Create contracts crates only when a consumer needs them.
+
+Exact crate and directory names are not decided beyond that. Do not invent a layout that contradicts `AGENTS.md`.
+
+Inside an implementing crate, use files or directories for each layer according to its size; do not create empty layers or one-file directories merely for symmetry.
 
 ```text
-src/
-├── main.rs                  # Entry point / composition root
-├── lib.rs                   # Library module declarations, if useful
-├── modules/
-│   ├── gym/
-│   │   ├── mod.rs           # Explicit module public API
-│   │   ├── presentation/    # Axum handlers, routes, HTTP DTOs
-│   │   ├── application/     # Concrete use cases/services, infrastructure ports
-│   │   ├── domain/          # Entities, value objects, invariants, domain ports when appropriate
-│   │   └── infrastructure/  # SQLx repository and external adapters
-│   └── ...
-├── shared/                  # Small, genuinely shared primitives and technical facilities
-└── server/                  # Router, application state and startup wiring, as needed
+# Layers inside an implementing crate (illustrative; not a decided tree)
+presentation/     # Axum handlers, routes, HTTP DTOs
+application/      # Concrete use cases/services, infrastructure ports
+domain/           # Entities, value objects, invariants, domain ports when appropriate
+infrastructure/   # SQLx repository and external adapters
 ```
+
+A composition root (binary crate) wires dependencies at startup. Keep shared code to genuinely shared primitives and technical facilities; it must not become a dumping ground for domain-specific logic.
 
 For small modules, equivalent files such as `handler.rs`, `service.rs`, `domain.rs`, and `repo.rs` are acceptable if consistent with repository conventions. A concrete repository belongs to infrastructure regardless of its filename.
 
@@ -36,7 +36,7 @@ For small modules, equivalent files such as `handler.rs`, `service.rs`, `domain.
 | Domain | Represent business concepts and enforce invariants independently of HTTP, SQL and provider SDKs. |
 | Infrastructure | Implement persistence and external I/O contracts, translate infrastructure errors and external data. |
 
-Keep HTTP DTOs in presentation; use plain application input/output types where separation is helpful. Do not expose SQLx row types or HTTP request types to the domain. Shared code should not become a dumping ground for domain-specific logic.
+Keep HTTP DTOs in presentation; use plain application input/output types where separation is helpful. Do not expose SQLx row types or HTTP request types to the domain.
 
 ## Architecture Patterns
 
@@ -46,7 +46,7 @@ Keep HTTP DTOs in presentation; use plain application input/output types where s
 - Use bounded contexts as modules, not necessarily independently deployed services.
 - Introduce aggregates and value objects when they express actual invariants or consistency boundaries.
 - Keep domain rules separate from application orchestration.
-- Use synchronous internal calls by default; add events or asynchronous messaging only for a demonstrated requirement.
+- Use synchronous in-process calls by default; never HTTP between modules. Add events or asynchronous messaging only for a demonstrated requirement.
 - Simple CRUD can remain simple; do not manufacture entities, layers of pass-through wrappers or speculative extensibility.
 - Do not introduce CQRS, event sourcing or microservices solely to follow an architectural pattern.
 
@@ -64,7 +64,7 @@ Dependency injection supplies dependencies from outside a component. Dependency 
 | Application service -> external identity provider | Consumer-owned identity trait |
 | Axum handler -> application service | Concrete service |
 | Application service -> domain entity or internal utility | Concrete type/function |
-| Application service -> another module's public API | Concrete public API unless a specific abstraction is justified |
+| Application service -> another module's public API | Contracts crate (concrete unless a specific abstraction is justified) |
 
 Define a repository contract in the domain if it expresses domain aggregate semantics, or in application if it serves a use case. Define other external I/O ports in the consuming application layer. Implement the contracts in infrastructure. Application and domain must not import concrete SQLx repositories, cloud SDK adapters or provider-specific authentication clients. Pass domain/application types across the port, not SQLx rows, pools or provider DTOs.
 
@@ -95,27 +95,30 @@ A service generic over a repository depends on the trait contract, even if the c
 
 ### State and Module Boundaries
 
-- Construct pools, configuration, adapters and application services at startup in the composition root; inject dependencies rather than construct them inside use cases.
+- Construct pools, adapters and application services at startup in the composition root; inject dependencies rather than construct them inside use cases.
 - Use Axum `State` and focused substates where useful. Keep state explicit; do not expose raw pools to handlers just to bypass application services.
 - Handlers call concrete application services, not repositories directly.
-- Modules communicate through explicit public interfaces; do not reach into another module's private repositories or tables.
+- Modules communicate through contracts crates; do not reach into another module's private repositories, entities, or tables.
 - Avoid circular module dependencies. Keep shared infrastructure and shared types minimal.
-- Establish transaction boundaries in application operations without leaking SQLx transaction types into domain logic. Use a focused persistence operation or an inward-owned transaction abstraction if required.
+- Establish transaction boundaries at the application use-case level. Use a database-independent Unit of Work trait; keep SQLx transactions in infrastructure. Module-local transactions by default; share one underlying DB transaction only when strict atomicity is required. Reuse a supplied transaction context; only the owner commits or rolls back.
 - Enforce resource authorization in the appropriate business use case, not solely in HTTP middleware.
 
 ### Configuration
 
-Read environment variables at startup through typed configuration. Validate required settings before serving traffic. Do not scatter environment reads across business code. Never commit secrets or log credentials.
+Config and secrets handling is **not decided**. Never commit secrets or log credentials. Do not scatter ad-hoc environment reads through business code, and do not invent a config system until that decision exists.
 
 ## Performance and Persistence Guidelines
 
 - Use explicit SQL in infrastructure; avoid N+1 queries and unbounded list results.
-- Paginate potentially large collections. Index based on actual query patterns and inspect execution plans where needed.
-- Use database constraints and transactions to preserve consistency and handle concurrent writes.
-- Prefer a single database with explicit module ownership until independent storage is justified.
-- Introduce caching only when justified by workload or measured need. If cache-aside is used, define invalidation, TTL and consistency behavior; do not add Redis by default.
+- API pagination conventions are **not decided**. Do not invent a pagination protocol.
+- One PostgreSQL database; one schema per business module; that module exclusively owns its tables. No cross-schema queries or writes.
+- Index based on actual query patterns. Use database constraints and transactions to preserve consistency.
+- No database-per-module, read replicas, or sharding without demonstrated need.
+- Caching is **not decided**. Do not add Redis or cache-aside by default.
 
 ## Validation
+
+Overall testing strategy is **not decided**. Until it is, keep domain tests independent of HTTP and databases; do not treat the following as a full test plan.
 
 - Test domain invariants without infrastructure.
 - Test application workflows using focused fake implementations of infrastructure ports where useful.
@@ -131,4 +134,5 @@ Read environment variables at startup through typed configuration. Validate requ
 - Are handlers, internal services and domain types concrete unless abstraction is justified?
 - Is dependency construction centralized?
 - Are module ownership and authorization enforced?
+- Do consumers depend on contracts crates rather than implementing modules?
 - Is every introduced abstraction needed now?
