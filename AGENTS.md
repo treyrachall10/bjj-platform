@@ -103,6 +103,68 @@ RFC 9457 Problem Details (`application/problem+json`) with `type`, `title`, `sta
 - One CDN initially, path-based config for class footage vs personal rolls.
 - Do not cache unprocessed uploads.
 
+## Environments and configuration
+
+Three environments:
+
+- **dev-local:** frontend, backend, database, message broker, workers, and supporting infrastructure run locally. Use local alternatives or emulators for cloud services where necessary.
+- **dev-cloud:** backend and supporting infrastructure in a dedicated cloud development environment. The frontend can run locally against the deployed dev API.
+- **production:** frontend, backend, and supporting infrastructure in the cloud.
+
+Rules:
+
+- Environment-specific configuration without duplicating application code.
+- The frontend supports all three environment configurations.
+- API endpoints and external service connections follow the selected environment.
+- Development and production data and resources are isolated.
+- Secrets and credentials stay out of source control.
+- Configuration tooling and secrets-management provider are **not decided**. Do not invent a config framework.
+
+## Observability
+
+**Stack:** OpenTelemetry plus the Rust tracing ecosystem where appropriate: `tracing`, `tracing-subscriber`, `tower-http`, `opentelemetry`, `tracing-opentelemetry`. An OpenTelemetry Collector receives, processes, batches, and exports telemetry.
+
+**Platform:**
+
+- Cloud (dev-cloud and production): Grafana Cloud, initially the free tier (Loki, Mimir, Tempo, Grafana). Collector exports through Grafana Cloud's OTLP endpoint. Do not deploy or maintain Loki, Mimir, or Tempo ourselves in cloud.
+- **dev-local:** optional Docker Compose stack (Collector, Grafana, Loki, Prometheus, Tempo). Must not be required for every dev session. Exact Compose layout is **not decided**.
+- Application instrumentation stays independent of Grafana Cloud so the provider can be replaced without touching business logic.
+
+**Baseline (initial backend scaffolding, via central middleware and reusable code, not per endpoint):**
+
+- Metrics: HTTP request count, latency, error rate; DB pool utilization; DB query duration; transaction failures; CPU and memory.
+- Traces: HTTP request lifecycle, cross-module API calls, database operations, external service calls, background job execution.
+- Logs: startup and shutdown, application errors, authentication failures, authorization denials, unexpected failures.
+
+**Feature observability is part of Definition of Done where applicable.** Planner identifies telemetry from business requirements and failure scenarios. Developer implements it with the feature. Reviewer verifies it is correct, useful, and secure. Define SLIs/SLOs from business requirements; no arbitrary performance targets. Collect actionable telemetry, not everything. Specific SLIs, SLOs, and alert thresholds are **not decided** (defined per feature).
+
+**Infrastructure metrics:** prefer native broker, hosting-platform, and database metrics over hand-maintained application metrics. Queue depth is a gauge from the broker's reported waiting messages; never maintained by application increments and decrements.
+
+**Per environment:** same instrumentation code everywhere; only configuration differs.
+
+| | dev-local | dev-cloud | production |
+| --- | --- | --- | --- |
+| Log level | DEBUG | DEBUG/INFO | INFO |
+| Logs / metrics / traces | Enabled | Enabled | Enabled; traces sampled as needed |
+| Monitoring | Optional local Grafana stack | Grafana Cloud | Grafana Cloud |
+| Alerting | Disabled | Limited | Enabled |
+
+- Dev and production telemetry are isolated (separate tenants, data sources, or Grafana Cloud stacks) and never aggregated.
+- Environment-specific telemetry credentials and resource attributes.
+- Exporters, sampling, and log levels are configurable per environment. Collector deployment topology and trace sampling rates are **not decided**.
+- Local development must not export to production by accident.
+
+**Cost:** target the free tier. Monitor ingestion and active series against limits. Use sampling, filtering, and aggregation. Reevaluate when usage nears limits. No paid upgrade without approval.
+
+**Security and reliability:**
+
+- Never log JWTs, passwords, credentials, secrets, or sensitive personal information.
+- Propagate trace context across boundaries and async background jobs where appropriate.
+- Consistent structured names and attributes.
+- No unbounded metric cardinality (no user IDs or job IDs as metric labels).
+- Telemetry collection or export failures must not interrupt normal operation.
+- Alerts are actionable and tied to meaningful reliability and performance objectives.
+
 ## Engineering principles
 
 KISS, YAGNI, DRY, applicable SOLID. Maintainability and simplicity over speculative scale. Explicit module boundaries. Decisions from real requirements and measured bottlenecks.
@@ -111,8 +173,6 @@ KISS, YAGNI, DRY, applicable SOLID. Maintainability and simplicity over speculat
 
 Do not implement, assume, or invent:
 
-- Observability and tracing
-- Config and secrets
 - Migration layout
 - OpenAPI/Swagger
 - Testing strategy
@@ -120,9 +180,14 @@ Do not implement, assume, or invent:
 - API pagination conventions
 - Frontend architecture and state
 - Cloud provider
-- Message broker
+- Message broker selection
 - Video job lifecycle (queue contracts, retries, idempotency, completion)
 - CI/CD
-- Local development environment
+- Configuration tooling and secrets-management provider
+- Collector deployment topology and trace sampling rates
+- Specific SLIs, SLOs, and alert thresholds (defined per feature)
+- Exact local Docker Compose layout
+
+Observability, environment/config rules, and the three local/cloud environments are decided above. What remains open is listed here.
 
 React and TypeScript are proposed for the frontend and are **not finalized**.

@@ -105,7 +105,9 @@ A service generic over a repository depends on the trait contract, even if the c
 
 ### Configuration
 
-Config and secrets handling is **not decided**. Never commit secrets or log credentials. Do not scatter ad-hoc environment reads through business code, and do not invent a config system until that decision exists.
+Three environments: **dev-local**, **dev-cloud**, **production**. Environment-specific configuration without duplicating application code. API endpoints and external connections follow the selected environment. Development and production data and resources are isolated. Secrets stay out of source control.
+
+Configuration tooling and secrets-management provider are **not decided**. Do not invent a config framework. Do not scatter ad-hoc environment reads through business code.
 
 ## Performance and Persistence Guidelines
 
