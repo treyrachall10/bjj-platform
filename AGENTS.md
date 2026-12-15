@@ -132,7 +132,8 @@ Rules:
 
 **Baseline (initial backend scaffolding, via central middleware and reusable code, not per endpoint):**
 
-- Metrics: HTTP request count, latency, error rate; DB pool utilization; DB query duration; transaction failures; CPU and memory.
+- Metrics: HTTP request count, latency, error rate; DB pool utilization; DB query duration; transaction failures. Request count, latency, and error rate are always collected, independent of trace sampling.
+- CPU and memory come from the cloud provider's infrastructure metrics. Application-level CPU and memory instrumentation is deferred until a specific performance or debugging need arises.
 - Traces: HTTP request lifecycle, cross-module API calls, database operations, external service calls, background job execution.
 - Logs: startup and shutdown, application errors, authentication failures, authorization denials, unexpected failures.
 
@@ -145,13 +146,14 @@ Rules:
 | | dev-local | dev-cloud | production |
 | --- | --- | --- | --- |
 | Log level | DEBUG | DEBUG/INFO | INFO |
-| Logs / metrics / traces | Enabled | Enabled | Enabled; traces sampled as needed |
+| Logs / metrics | Enabled | Enabled | Enabled |
+| Traces | Enabled, 100% sampling | Enabled, 100% sampling | Enabled, 20% sampling initially |
 | Monitoring | Optional local Grafana stack | Grafana Cloud | Grafana Cloud |
 | Alerting | Disabled | Limited | Enabled |
 
 - Dev and production telemetry are isolated (separate tenants, data sources, or Grafana Cloud stacks) and never aggregated.
 - Environment-specific telemetry credentials and resource attributes.
-- Exporters, sampling, and log levels are configurable per environment. Collector deployment topology and trace sampling rates are **not decided**.
+- Exporters, sampling, and log levels are configurable per environment. Trace sampling: 100% in dev-local and dev-cloud, initially 20% in production. Collector deployment topology is **not decided**.
 - Local development must not export to production by accident.
 
 **Cost:** target the free tier. Monitor ingestion and active series against limits. Use sampling, filtering, and aggregation. Reevaluate when usage nears limits. No paid upgrade without approval.
@@ -184,7 +186,7 @@ Do not implement, assume, or invent:
 - Video job lifecycle (queue contracts, retries, idempotency, completion)
 - CI/CD
 - Configuration tooling and secrets-management provider
-- Collector deployment topology and trace sampling rates
+- Collector deployment topology
 - Specific SLIs, SLOs, and alert thresholds (defined per feature)
 - Exact local Docker Compose layout
 
