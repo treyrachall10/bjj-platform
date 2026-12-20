@@ -6,7 +6,9 @@ pub mod v1;
 
 use axum::Router;
 
+use crate::config::AppConfig;
+
 /// Router for the whole application, with the central middleware stack applied.
-pub fn router() -> Router {
-    layers::stack(Router::new().nest(v1::PREFIX, v1::router()))
+pub fn router(config: &AppConfig) -> Router {
+    layers::stack(Router::new().nest(v1::PREFIX, v1::router()), config)
 }

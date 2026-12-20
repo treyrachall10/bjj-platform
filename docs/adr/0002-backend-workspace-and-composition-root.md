@@ -30,7 +30,14 @@ M1-02 delivers the first runnable backend: a Cargo workspace, the composition ro
 ## Consequences
 
 - Later slices extend `config/`, `composition.rs`, `http/layers.rs` and `main.rs` at the marked points only.
-- `composition::compose` takes `&AppConfig` although it does not read it yet, so M1-03 to M1-05 do not all edit its signature.
+- `&AppConfig` is threaded through `composition::compose`, `http::router` and `layers::stack` although none reads it yet, so M1-03 to M1-05 add their configuration without changing these signatures. Shared resources such as the M1-05 pool are applied in `composition.rs` (documented in `backend/README.md`); the pool needs no new parameter.
 - No license is set in `[workspace.package]` because the repository has none; `publish = false` is set. Choosing a license is left to the owner.
 - Request-body, timeout and CORS settings are validated at startup but have no effect until M1-03.
 - Logging initialization in `logging.rs` is temporary; M1-04 replaces it and must keep the startup and shutdown log lines.
+
+### Follow-ups left for later slices
+
+- Log output uses `tracing-subscriber` defaults, including ANSI colour codes. M1-04 replaces `logging.rs` and must emit JSON outside dev-local.
+- Graceful drain has no upper bound. M1-03's timeout layer bounds request duration; revisit with the deployment platform's termination grace period.
+- Shutdown through real SIGTERM and SIGINT was verified by hand; automated tests drive shutdown with a channel. Add a signal-path test if one becomes worthwhile (M1-05 or M1-11).
+- `AppConfig` has no secret field yet. The slice that adds the first one (M1-05, `BJJ_DATABASE_URL`) must add a test that `AppConfig`'s `Debug` output redacts it; the current test uses a stand-in struct.

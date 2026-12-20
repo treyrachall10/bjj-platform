@@ -52,6 +52,11 @@ app/src/
 - `config/` is the only code that reads the process environment. A new section adds its own file and one field on `AppConfig`.
 - `http/layers.rs` holds the single `stack()` function. Its doc comment lists the middleware order; each slice adds its layer at its position only.
 - Module routers are merged in `http/v1.rs` and served under `/api/v1`.
+- `composition::compose(&AppConfig)`, `http::router(&AppConfig)` and `layers::stack(router, &AppConfig)` already receive the configuration. M1-03 and M1-04 read their sections inside `stack()`, so these signatures do not change.
+
+### Passing shared resources (M1-05 database pool)
+
+Shared resources are built in `composition.rs`, not in `http/`. The pool is handed to handlers without changing any signature above: `compose` builds it from `config.database` and applies it to the router `http::router(config)` returns, for example `http::router(config).layer(axum::Extension(pool))`, and the readiness handler extracts `Extension<PgPool>`. The extension layer is outermost, so it is available to every handler and middleware. No placeholder state type exists until a resource needs one; M1-05's design note may choose typed `State` instead, and then changes only the `Router` type parameters inside `http/`.
 
 ### Middleware order, outermost first
 

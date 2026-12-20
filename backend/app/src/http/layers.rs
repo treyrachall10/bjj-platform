@@ -2,6 +2,8 @@
 
 use axum::Router;
 
+use crate::config::AppConfig;
+
 /// Applies the central middleware to `router`.
 ///
 /// Layers are listed outermost first. Later slices add theirs at the marked position only, so
@@ -16,6 +18,8 @@ use axum::Router;
 /// 6. `Timeout` (M1-03)
 /// 7. `BodyLimit` (M1-03)
 /// 8. reserved: JWT authentication (M2); health endpoints stay exempt
-pub fn stack(router: Router) -> Router {
+///
+/// `config` is not read yet; M1-03 and M1-04 take their sections from it.
+pub fn stack(router: Router, _config: &AppConfig) -> Router {
     router
 }

@@ -1,5 +1,5 @@
 use std::{
-    net::{IpAddr, Ipv4Addr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     time::Duration,
 };
 
@@ -60,16 +60,55 @@ fn load_origins(reader: &mut Reader<'_>) -> Vec<HeaderValue> {
     origins
 }
 
+/// Accepts `http(s)://host[:port]` only: no path, query, credentials or wildcard.
 fn parse_origin(entry: &str) -> Option<HeaderValue> {
     let (scheme, authority) = entry.split_once("://")?;
-    let valid_authority = !authority.is_empty()
-        && authority
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']'));
-    if !matches!(scheme, "http" | "https") || !valid_authority {
+    if !matches!(scheme, "http" | "https") {
+        return None;
+    }
+
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(bracketed) => {
+            let (address, rest) = bracketed.split_once(']')?;
+            address.parse::<Ipv6Addr>().ok()?;
+            (None, optional_port(rest)?)
+        }
+        None => {
+            let (host, port) = match authority.split_once(':') {
+                Some((host, port)) => (host, Some(port)),
+                None => (authority, None),
+            };
+            (Some(host), port)
+        }
+    };
+
+    if host.is_some_and(|host| !is_hostname(host)) || port.is_some_and(|port| !is_port(port)) {
         return None;
     }
     HeaderValue::from_str(entry).ok()
+}
+
+/// For the text after an IPv6 literal's `]`: nothing, or `:port`.
+fn optional_port(rest: &str) -> Option<Option<&str>> {
+    match rest {
+        "" => Some(None),
+        _ => rest.strip_prefix(':').map(Some),
+    }
+}
+
+fn is_hostname(host: &str) -> bool {
+    host.split('.').all(|label| {
+        !label.is_empty()
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    })
+}
+
+fn is_port(port: &str) -> bool {
+    !port.is_empty()
+        && port.bytes().all(|b| b.is_ascii_digit())
+        && port.parse::<u16>().is_ok_and(|p| p != 0)
 }
 
 #[cfg(test)]
@@ -83,6 +122,9 @@ mod tests {
             "https://app.example.com",
             "http://127.0.0.1:3000",
             "http://[::1]:3000",
+            "http://[::1]",
+            "https://localhost",
+            "http://my-host.example.com:65535",
         ] {
             assert!(parse_origin(origin).is_some(), "{origin}");
         }
@@ -100,6 +142,21 @@ mod tests {
             "https://user@example.com",
             "https://*.example.com",
             "https://example.com?x=1",
+            "http://:",
+            "https://::::",
+            "http://:3000",
+            "http://localhost:",
+            "http://localhost:0",
+            "http://localhost:65536",
+            "http://localhost:+80",
+            "http://localhost:80:80",
+            "http://a..b",
+            "http://.example.com",
+            "http://-a.example.com",
+            "http://[::1",
+            "http://[zz]:3000",
+            "http://[::1]3000",
+            "http://[::1]:",
         ] {
             assert!(parse_origin(origin).is_none(), "{origin}");
         }

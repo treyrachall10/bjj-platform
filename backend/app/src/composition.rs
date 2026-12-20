@@ -7,8 +7,8 @@ use crate::{config::AppConfig, http};
 
 /// Builds the fully wired application router.
 ///
-/// `config` is not read yet; middleware (M1-03), telemetry (M1-04) and the database pool (M1-05)
-/// are configured from it.
-pub fn compose(_config: &AppConfig) -> Router {
-    http::router()
+/// `config` reaches the router and the middleware stack unchanged; M1-03 (middleware), M1-04
+/// (telemetry) and M1-05 (database) read their sections from it.
+pub fn compose(config: &AppConfig) -> Router {
+    http::router(config)
 }

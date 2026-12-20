@@ -296,4 +296,26 @@ mod tests {
 
         assert!(!format!("{config:?}").contains("hunter2"));
     }
+
+    // AppConfig has no secret field yet. This stands in for one so the guarantee that a `Secret`
+    // inside a config struct stays redacted is tested at the config level; the slice that adds
+    // the first real secret (M1-05, `BJJ_DATABASE_URL`) must test `AppConfig` itself.
+    #[test]
+    fn secret_field_next_to_app_config_is_redacted_in_debug_output() {
+        #[derive(Debug)]
+        #[allow(dead_code)]
+        struct ConfigWithSecret {
+            app: AppConfig,
+            database_url: Secret<String>,
+        }
+        let config = ConfigWithSecret {
+            app: load(&[("BJJ_ENV", "dev-local")]).unwrap(),
+            database_url: Secret::new("postgres://user:hunter2@host/db".to_owned()),
+        };
+
+        for output in [format!("{config:?}"), format!("{config:#?}")] {
+            assert!(!output.contains("hunter2"), "{output}");
+            assert!(output.contains("<redacted>"), "{output}");
+        }
+    }
 }

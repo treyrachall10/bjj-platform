@@ -26,10 +26,13 @@ mod tests {
     };
     use tower::ServiceExt;
 
-    use crate::http;
+    use crate::{config::AppConfig, http};
 
     async fn get_path(path: &str) -> axum::response::Response {
-        http::router()
+        let config =
+            AppConfig::from_lookup(|key| (key == "BJJ_ENV").then(|| "dev-local".to_owned()))
+                .unwrap();
+        http::router(&config)
             .oneshot(Request::get(path).body(Body::empty()).unwrap())
             .await
             .unwrap()
