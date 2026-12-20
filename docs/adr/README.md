@@ -1,0 +1,18 @@
+# Architecture Decision Records
+
+An ADR records one significant architectural or engineering decision, the context it was made in, and its consequences. ADRs record decisions the user has approved. A discrepancy between an ADR and `AGENTS.md` or `docs/ARCHITECTURE.md` is a defect to fix in those documents.
+
+## Conventions
+
+- One decision per file, named `NNNN-short-kebab-title.md` with a zero-padded sequence number. Numbers are never reused.
+- Start from [`0000-template.md`](0000-template.md) (short MADR format).
+- Status is one of `Proposed`, `Accepted`, `Rejected`, `Deprecated`, or `Superseded by ADR-NNNN`.
+- Accepted ADRs are not rewritten. To change a decision, add a new ADR and mark the old one superseded.
+- Add every new ADR to the index below in the same pull request.
+- A decision that `AGENTS.md` or `docs/ARCHITECTURE.md` lists as open stays open until the user approves it; record the approval in the ADR.
+
+## Index
+
+| ADR | Title | Status |
+| --- | --- | --- |
+| [0001](0001-m1-approved-decisions-index.md) | M1 approved decisions index | Accepted |
