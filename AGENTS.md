@@ -137,6 +137,7 @@ Each business module has four layers:
 - Presentation handlers may depend on concrete application services.
 - Application services may depend on domain entities and internal utilities.
 - No unnecessary interfaces or speculative extensibility.
+- Async ports and contracts traits (M2 onward) use the `async-trait` crate: traits stay object-safe and futures are boxed. This is an accepted tradeoff against hand-written `Box::pin` futures.
 
 ## Cross-module communication
 
