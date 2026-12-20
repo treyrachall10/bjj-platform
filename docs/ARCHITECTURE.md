@@ -769,7 +769,8 @@ Metrics:
 - Database query duration.
 - Database connection pool utilization.
 - Transaction failures.
-- CPU and memory utilization.
+
+HTTP request count, latency, and error rate are always collected, independent of trace sampling. CPU and memory utilization come from the cloud provider's infrastructure-level metrics. Application-level CPU and memory instrumentation is deferred until a specific performance or debugging need arises.
 
 Traces:
 
@@ -814,7 +815,7 @@ For example, obtain queue backlog measurements directly from Pub/Sub rather than
 | Log level | DEBUG | DEBUG/INFO | INFO |
 | Logs | Enabled | Enabled | Enabled |
 | Metrics | Enabled | Enabled | Enabled |
-| Traces | Enabled | Enabled | Enabled with sampling as needed |
+| Traces | Enabled, 100% sampling | Enabled, 100% sampling | Enabled, 20% sampling initially |
 | Monitoring | Optional local stack | Grafana Cloud | Grafana Cloud |
 | Alerting | Disabled | Limited | Enabled |
 
@@ -965,7 +966,7 @@ The following decisions will be resolved during scaffolding or relevant feature 
 - Personal storage quotas.
 - Video format and quality requirements.
 - Specific SLO thresholds.
-- Telemetry sampling and retention policies.
+- Telemetry retention policies.
 - Detailed CI/CD deployment configuration.
 
 Deferred decisions must not block development of unrelated capabilities.

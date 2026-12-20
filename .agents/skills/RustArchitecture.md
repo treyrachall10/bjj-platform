@@ -13,7 +13,7 @@ Project constraints in `AGENTS.md` (full record: `/cursor/stores/self/docs/archi
 
 Organize by business capability first and technical layer second. Use a Cargo workspace. A module owns its business rules, application operations, and persistence. When another module must call it, put the public contract (interfaces, DTOs, public errors) in a **separate workspace crate**; consumers depend on that crate, not the implementing module. Create contracts crates only when a consumer needs them.
 
-Exact crate and directory names are not decided beyond that. Do not invent a layout that contradicts `AGENTS.md`.
+Exact crate and directory names are not decided beyond that; `docs/ARCHITECTURE.md` section 18 is the intended organization, not a requirement to create every directory. Do not invent a layout that contradicts `AGENTS.md`.
 
 Inside an implementing crate, use files or directories for each layer according to its size; do not create empty layers or one-file directories merely for symmetry.
 
@@ -107,7 +107,7 @@ A service generic over a repository depends on the trait contract, even if the c
 
 Three environments: **dev-local**, **dev-cloud**, **production**. Environment-specific configuration without duplicating application code. API endpoints and external connections follow the selected environment. Development and production data and resources are isolated. Secrets stay out of source control.
 
-Configuration tooling and secrets-management provider are **not decided**. Do not invent a config framework. Do not scatter ad-hoc environment reads through business code.
+Cloud application secrets use Google Cloud Secret Manager (approved in `AGENTS.md`; provisioned when the first cloud environment is set up, not before). Configuration tooling is **not decided**. Do not invent a config framework. Do not scatter ad-hoc environment reads through business code.
 
 ## Performance and Persistence Guidelines
 
@@ -120,7 +120,7 @@ Configuration tooling and secrets-management provider are **not decided**. Do no
 
 ## Validation
 
-Overall testing strategy is **not decided**. Until it is, keep domain tests independent of HTTP and databases; do not treat the following as a full test plan.
+Test categories are approved (unit, integration, API, architecture, end-to-end, load; `docs/ARCHITECTURE.md` section 16). Specific testing frameworks, coverage targets, fixtures, and execution policy are **not decided**. Until they are, keep domain tests independent of HTTP and databases; do not treat the following as a full test plan.
 
 - Test domain invariants without infrastructure.
 - Test application workflows using focused fake implementations of infrastructure ports where useful.
