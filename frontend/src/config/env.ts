@@ -13,10 +13,23 @@ export interface RawEnv {
   apiBaseUrl: string | undefined;
 }
 
-const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "0.0.0.0"]);
+const IPV4_LITERAL = /^\d{1,3}(\.\d{1,3}){3}$/;
 
+/**
+ * True for hosts that only make sense on a developer machine or private network. Any IP literal is
+ * treated as local because deployed API hosts are DNS names; this also covers 127.0.0.0/8, RFC 1918
+ * ranges, and IPv4-mapped IPv6 forms without maintaining range tables.
+ */
 function isLocalHost(hostname: string): boolean {
-  return LOCAL_HOSTS.has(hostname) || hostname.endsWith(".localhost");
+  const host = hostname.replace(/\.$/, "");
+  return (
+    IPV4_LITERAL.test(host) ||
+    host.startsWith("[") ||
+    host === "localhost" ||
+    host === "host.docker.internal" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local")
+  );
 }
 
 function isAppEnv(value: string): value is AppEnv {
@@ -59,7 +72,7 @@ export function parseEnv(raw: RawEnv): AppConfig {
           errors.push(`NEXT_PUBLIC_API_BASE_URL must use https when NEXT_PUBLIC_APP_ENV is ${appEnv}.`);
         }
         if (isLocalHost(url.hostname)) {
-          errors.push(`NEXT_PUBLIC_API_BASE_URL must not point at a local host when NEXT_PUBLIC_APP_ENV is ${appEnv}.`);
+          errors.push(`NEXT_PUBLIC_API_BASE_URL must not point at a local host or IP address when NEXT_PUBLIC_APP_ENV is ${appEnv}.`);
         }
       }
     }

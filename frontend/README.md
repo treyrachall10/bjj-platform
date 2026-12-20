@@ -23,7 +23,7 @@ Each environment has a committed, non-secret file in `env/`. Every `NEXT_PUBLIC_
 
 Variables already set in the real environment take precedence over the file, so a platform can inject its own values.
 
-`next.config.ts` validates both variables whenever Next.js starts or builds and fails with every problem listed. `dev-cloud` and `production` must use `https` and must not point at a local host.
+`next.config.ts` validates both variables whenever Next.js starts or builds and fails with every problem listed. `dev-cloud` and `production` must use `https` and must not point at a local host or an IP address.
 
 `NEXT_PUBLIC_*` values are fixed at build time. Build once per environment and start that build with the same environment.
 
