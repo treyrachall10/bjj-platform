@@ -16,3 +16,4 @@ An ADR records one significant architectural or engineering decision, the contex
 | ADR | Title | Status |
 | --- | --- | --- |
 | [0001](0001-m1-approved-decisions-index.md) | M1 approved decisions index | Accepted |
+| [0008](0008-frontend-foundation.md) | Frontend foundation | Accepted |

@@ -1,0 +1,38 @@
+{
+  "name": "bjj-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": ">=26 <27"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "dev:local": "node scripts/with-env.mjs dev-local dev",
+    "dev:cloud": "node scripts/with-env.mjs dev-cloud dev",
+    "build": "next build",
+    "build:local": "node scripts/with-env.mjs dev-local build",
+    "build:cloud": "node scripts/with-env.mjs dev-cloud build",
+    "build:production": "node scripts/with-env.mjs production build",
+    "start": "next start",
+    "start:local": "node scripts/with-env.mjs dev-local start",
+    "start:cloud": "node scripts/with-env.mjs dev-cloud start",
+    "start:production": "node scripts/with-env.mjs production start",
+    "lint": "eslint .",
+    "typecheck": "node scripts/with-env.mjs dev-local typegen && tsc --noEmit"
+  },
+  "dependencies": {
+    "next": "16.5.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/turbopack": "4.3.3",
+    "@types/node": "^26",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "16.5.3",
+    "tailwindcss": "4.3.3",
+    "typescript": "^5"
+  }
+}
