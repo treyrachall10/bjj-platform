@@ -32,6 +32,7 @@ backend/
   app/                       package bjj-backend: composition root and binary
   modules/<module>/          bjj-account, bjj-gym, bjj-class-footage, bjj-personal-roll
   shared/<crate>/            shared technical crates; created by the slice that needs each
+    observability/           bjj-observability: telemetry init and the HTTP trace and metrics layers
 ```
 
 A module crate exposes `pub fn routes() -> axum::Router` and depends on no other module crate. Only `app` depends on the module crates. Layer directories and contracts crates are added when the code that needs them exists. Members are globs, so a new crate needs no root manifest edit.
@@ -40,13 +41,12 @@ A module crate exposes `pub fn routes() -> axum::Router` and depends on no other
 
 ```text
 app/src/
-  main.rs            load config -> init logging -> run -> exit code
+  main.rs            load config -> init telemetry -> run -> exit code
   lib.rs             modules below; lets integration tests use the app
-  config/{mod,http,secret}.rs   one section file per concern (telemetry and database arrive with their slices)
+  config/{mod,http,telemetry,secret}.rs   one section file per concern (database arrives with its slice)
   composition.rs     constructs shared resources, services and state, returns the router
   http/{mod,layers,health,v1}.rs
   server.rs          bind, serve, graceful shutdown
-  logging.rs         startup logging, replaced by the observability init
 ```
 
 - `config/` is the only code that reads the process environment. A new section adds its own file and one field on `AppConfig`.
@@ -63,11 +63,12 @@ Shared resources are built in `composition.rs`, not in `http/`. The pool is hand
 1. `SetRequestId` / `PropagateRequestId`
 2. `Trace`
 3. `HttpMetrics`
-4. `CatchPanic`
-5. `Cors`
-6. `Timeout`
-7. `BodyLimit`
-8. reserved: JWT authentication (health endpoints stay exempt)
+4. `problem_responses`
+5. `CatchPanic`
+6. `Cors`
+7. `Timeout`
+8. `BodyLimit`
+9. reserved: JWT authentication (health endpoints stay exempt)
 
 Metrics sit outside panic catching and timeouts so 500 and timeout responses are counted.
 
@@ -82,9 +83,34 @@ All settings are environment variables. Defaults apply where listed; a missing r
 | `BJJ_HTTP_REQUEST_TIMEOUT_SECS` | request timeout, positive integer (used by M1-03) | `30` | no |
 | `BJJ_HTTP_MAX_BODY_BYTES` | request body limit, positive integer (used by M1-03) | `1048576` | no |
 | `BJJ_CORS_ALLOWED_ORIGINS` | comma-separated origins such as `http://localhost:3000` (`http` or `https`, host, optional port; one trailing `/` and default ports are accepted and dropped; no credentials, path, query, fragment or wildcard; no non-canonical forms such as `127.1` or Unicode hosts, write punycode); stored lowercase in canonical form; empty allows none (used by M1-03) | empty | no |
-| `RUST_LOG` | `tracing` filter directives | `debug` in dev-local, `info` otherwise | no |
+| `RUST_LOG` | `tracing` filter directives | dev-local: `debug` for application code, `info` for the HTTP and OpenTelemetry crates; otherwise `info` | no |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP/HTTP base URL, for example `http://127.0.0.1:4318` (`/v1/traces` etc. are appended). Unset exports nothing in dev-local; required in dev-cloud and production unless `OTEL_SDK_DISABLED=true` | unset | no |
+| `OTEL_EXPORTER_OTLP_PROTOCOL` | only `http/protobuf` is supported | `http/protobuf` | no |
+| `OTEL_EXPORTER_OTLP_HEADERS` | exporter credentials (`key=value,...`); read by the OpenTelemetry SDK, never held in `AppConfig` | unset | **yes** |
+| `OTEL_SDK_DISABLED` | `true` states that this environment runs without telemetry export (conflicts with an endpoint) | `false` | no |
+| `BJJ_TELEMETRY_ALLOW_NON_LOCAL_EXPORT` | `true` lets dev-local export to a non-local host (otherwise refused) | `false` | no |
+| `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES` | resource attributes as `key=value,...`; `deployment.environment.name` is always `BJJ_ENV` and a different value is rejected | `bjj-backend`, none | no |
+| `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | only `parentbased_traceidratio` is supported; ratio from `0.0` to `1.0` | ratio `1.0` in dev-local and dev-cloud, `0.2` in production | no |
+| `OTEL_METRIC_EXPORT_INTERVAL` | metric export period in milliseconds | `15000` in dev-local, `60000` otherwise | no |
 
 Secret values are wrapped in `config::Secret`, whose `Debug` and `Display` print `<redacted>`.
+
+## Telemetry
+
+`bjj-observability` sets up logs, traces and metrics once at startup and exports them over OTLP/HTTP when an endpoint is configured ([ADR-0004](../docs/adr/0004-backend-observability-baseline.md)). Nothing in the application code depends on a particular backend.
+
+```bash
+# with the optional local stack (docker compose --profile observability up -d --wait)
+BJJ_ENV=dev-local OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 cargo run -p bjj-backend
+```
+
+- **Logs** go to standard output: JSON lines in dev-cloud and production, human-readable in dev-local (coloured only on a terminal). The same events are exported over OTLP, with trace and span ids when emitted during a traced request.
+- **Metrics:** `http.server.request.duration` (seconds, buckets 1 ms to 10 s) with `http.request.method`, `http.route` (template, or `unmatched`) and `http.response.status_code`. Always recorded, independent of trace sampling.
+- **Traces:** one server span per request, named `METHOD route`, with the same three attributes and `request.id`. Health probes are metered but not traced. A request that matched no route is traced as `GET` with route `unmatched`.
+- **Safety:** no headers, query strings, bodies or raw paths are attached to any signal. Export failures never affect requests; the console shows at most one warning per kind of problem every 30 seconds.
+- **Isolation:** dev-local refuses a non-local export host without `BJJ_TELEMETRY_ALLOW_NON_LOCAL_EXPORT=true`; dev-cloud and production refuse to start without an endpoint or `OTEL_SDK_DISABLED=true`.
+- Standard SDK tunables such as `OTEL_BSP_SCHEDULE_DELAY` and `OTEL_EXPORTER_OTLP_TIMEOUT` are read by the OpenTelemetry SDK directly and are not part of the configuration above.
+- Later slices create instruments with `bjj_observability::meter()`; the OpenTelemetry crates are pinned together in `[workspace.dependencies]` and must be bumped together.
 
 ## Health
 
