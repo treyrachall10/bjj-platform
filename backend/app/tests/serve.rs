@@ -18,10 +18,55 @@ async fn http_get(addr: std::net::SocketAddr, path: &str) -> String {
     response
 }
 
+const UNREACHABLE_DATABASE_URL: &str = "postgres://nobody:not-a-password@127.0.0.1:1/nodb";
+
+fn config(database_url: &str) -> AppConfig {
+    AppConfig::from_lookup(|key| match key {
+        "BJJ_ENV" => Some("dev-local".to_owned()),
+        "BJJ_DATABASE_URL" => Some(database_url.to_owned()),
+        _ => None,
+    })
+    .unwrap()
+}
+
+#[tokio::test]
+async fn serves_readiness_when_the_database_is_up() {
+    let Ok(url) = std::env::var("BJJ_DATABASE_URL") else {
+        eprintln!("BJJ_DATABASE_URL is not set; skipping database test");
+        return;
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router = composition::compose(&config(&url));
+    tokio::spawn(server::serve(listener, router, std::future::pending()));
+
+    let response = http_get(addr, "/api/v1/health/ready").await;
+
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    assert!(response.ends_with(r#"{"status":"ok"}"#), "{response}");
+}
+
+#[tokio::test]
+async fn starts_and_stays_live_while_the_database_is_down() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router = composition::compose(&config(UNREACHABLE_DATABASE_URL));
+    tokio::spawn(server::serve(listener, router, std::future::pending()));
+
+    let live = http_get(addr, "/api/v1/health/live").await;
+    let ready = http_get(addr, "/api/v1/health/ready").await;
+
+    assert!(live.starts_with("HTTP/1.1 200"), "{live}");
+    assert!(ready.starts_with("HTTP/1.1 503"), "{ready}");
+    assert!(ready.contains("application/problem+json"), "{ready}");
+    for leak in ["127.0.0.1:1", "nobody", "not-a-password", "nodb"] {
+        assert!(!ready.contains(leak), "{ready} leaks {leak}");
+    }
+}
+
 #[tokio::test]
 async fn serves_liveness_then_shuts_down_gracefully() {
-    let config =
-        AppConfig::from_lookup(|key| (key == "BJJ_ENV").then(|| "dev-local".to_owned())).unwrap();
+    let config = config(UNREACHABLE_DATABASE_URL);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let (stop, stopped) = oneshot::channel::<()>();

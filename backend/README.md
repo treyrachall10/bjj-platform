@@ -6,8 +6,10 @@ Rust modular monolith (Axum, Tokio). Architecture rules are in [`AGENTS.md`](../
 
 ```bash
 cd backend
+export BJJ_DATABASE_URL=postgres://bjj_dev:bjj_dev_password_not_a_secret@127.0.0.1:5432/bjj   # docker compose up -d --wait
 BJJ_ENV=dev-local cargo run -p bjj-backend
 curl http://127.0.0.1:8080/api/v1/health/live   # {"status":"ok"}
+curl http://127.0.0.1:8080/api/v1/health/ready  # {"status":"ok"} with the database up, 503 without
 ```
 
 The process stops gracefully on SIGTERM or SIGINT: it stops accepting connections, drains in-flight requests, logs `shutdown complete` and exits 0. Invalid configuration exits 1 with a message that names every problem and never prints values.
@@ -32,6 +34,8 @@ backend/
   app/                       package bjj-backend: composition root and binary
   modules/<module>/          bjj-account, bjj-gym, bjj-class-footage, bjj-personal-roll
   shared/<crate>/            shared technical crates; created by the slice that needs each
+    uow/                     bjj-uow: database-independent Unit of Work (no SQLx)
+    postgres/                bjj-postgres: pool, readiness ping, SQLx Unit of Work, database telemetry
 ```
 
 A module crate exposes `pub fn routes() -> axum::Router` and depends on no other module crate. Only `app` depends on the module crates. Layer directories and contracts crates are added when the code that needs them exists. Members are globs, so a new crate needs no root manifest edit.
@@ -42,7 +46,7 @@ A module crate exposes `pub fn routes() -> axum::Router` and depends on no other
 app/src/
   main.rs            load config -> init logging -> run -> exit code
   lib.rs             modules below; lets integration tests use the app
-  config/{mod,http,secret}.rs   one section file per concern (telemetry and database arrive with their slices)
+  config/{mod,http,database,secret}.rs   one section file per concern (telemetry arrives with its slice)
   composition.rs     constructs shared resources, services and state, returns the router
   http/{mod,layers,health,v1}.rs
   server.rs          bind, serve, graceful shutdown
@@ -54,9 +58,9 @@ app/src/
 - Module routers are merged in `http/v1.rs` and served under `/api/v1`.
 - `composition::compose(&AppConfig)`, `http::router(&AppConfig)` and `layers::stack(router, &AppConfig)` already receive the configuration. M1-03 and M1-04 read their sections inside `stack()`, so these signatures do not change.
 
-### Passing shared resources (M1-05 database pool)
+### Passing shared resources (the database pool)
 
-Shared resources are built in `composition.rs`, not in `http/`. The pool is handed to handlers without changing any signature above: `compose` builds it from `config.database` and applies it to the router `http::router(config)` returns, for example `http::router(config).layer(axum::Extension(pool))`, and the readiness handler extracts `Extension<PgPool>`. The extension layer is outermost, so it is available to every handler and middleware. No placeholder state type exists until a resource needs one; M1-05's design note may choose typed `State` instead, and then changes only the `Router` type parameters inside `http/`.
+Shared resources are built in `composition.rs`, not in `http/`. `compose` builds the `bjj_postgres::Database` from `config.database` (lazily, so the process starts with the database down) and applies it to the router `http::router(config)` returns with `.layer(Extension(database))`; the readiness handler extracts `Extension<Database>`. The extension layer is outermost, so it is available to every handler and middleware. No placeholder state type exists until a resource needs one.
 
 ### Middleware order, outermost first
 
@@ -82,10 +86,36 @@ All settings are environment variables. Defaults apply where listed; a missing r
 | `BJJ_HTTP_REQUEST_TIMEOUT_SECS` | request timeout, positive integer (used by M1-03) | `30` | no |
 | `BJJ_HTTP_MAX_BODY_BYTES` | request body limit, positive integer (used by M1-03) | `1048576` | no |
 | `BJJ_CORS_ALLOWED_ORIGINS` | comma-separated origins such as `http://localhost:3000` (`http` or `https`, host, optional port; one trailing `/` and default ports are accepted and dropped; no credentials, path, query, fragment or wildcard; no non-canonical forms such as `127.1` or Unicode hosts, write punycode); stored lowercase in canonical form; empty allows none (used by M1-03) | empty | no |
+| `BJJ_DATABASE_URL` | PostgreSQL URL; with the Compose database: `postgres://bjj_dev:bjj_dev_password_not_a_secret@127.0.0.1:5432/bjj`. Validated at startup; errors name the variable and never print the URL | required | **yes** |
+| `BJJ_DATABASE_MAX_CONNECTIONS` | pool size, positive integer (pool tuning is deferred) | `5` | no |
 | `RUST_LOG` | `tracing` filter directives | `debug` in dev-local, `info` otherwise | no |
 
 Secret values are wrapped in `config::Secret`, whose `Debug` and `Display` print `<redacted>`.
 
 ## Health
 
-`GET /api/v1/health/live` returns `200` with `{"status":"ok"}`. It checks no dependencies and needs no authentication. Readiness arrives with the database (M1-05).
+`GET /api/v1/health/live` returns `200` with `{"status":"ok"}`. It checks no dependencies and needs no authentication.
+
+`GET /api/v1/health/ready` returns `200` with `{"status":"ok"}` when PostgreSQL answers `SELECT 1` within 2 seconds, otherwise `503` with `application/problem+json` and no connection details; the cause is logged as a fixed category (`pool_timeout`, `io`, `timeout`, ...). The backend starts and `/live` stays `200` while the database is down.
+
+## Database and transactions
+
+Decisions and rules: [ADR-0005](../docs/adr/0005-postgres-access-and-unit-of-work.md). In short:
+
+- Application code, repository ports and (later) contracts crates depend on `bjj-uow` only. A use case does `let mut tx = uow.begin(ctx).await?; ...; tx.commit().await?;` where `ctx` is `None` for a top-level use case or `Some(&mut parent)` to join the caller's transaction. Only the owner commits; dropping without `commit` rolls back; a participant that does not commit dooms the owner's transaction.
+- Repository implementations (infrastructure) reach the connection with `bjj_postgres::connection(&mut tx)`, qualify every table with its schema, never touch `search_path`, and wrap statements in `Database::observe("operation", ...)`.
+- Read-only repository methods use `Database::pool()` and take no transaction.
+- A contracts method takes `Option<&mut Transaction<'_>>` only when callers need atomicity with their own writes.
+- **Async traits.** Object-safe async ports and contracts traits (`Arc<dyn Trait>`) use `#[async_trait]` from the `async-trait` crate; do not hand-write boxed futures. Native `async fn` in traits is fine where the trait is never used as `dyn`.
+
+### Database tests
+
+Start the database and export the URL; without `BJJ_DATABASE_URL` the database tests print a note and return.
+
+```bash
+docker compose up -d --wait            # from the repository root
+export BJJ_DATABASE_URL=postgres://bjj_dev:bjj_dev_password_not_a_secret@127.0.0.1:5432/bjj
+cd backend && cargo test --workspace --locked
+```
+
+Tests create uniquely named schemas and drop them; no migration or permanent schema exists.

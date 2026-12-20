@@ -26,3 +26,31 @@ fn unknown_environment_exits_non_zero_without_echoing_the_value() {
     assert!(logs.contains("BJJ_ENV"), "{logs}");
     assert!(!logs.contains("s3cret-env"), "{logs}");
 }
+
+#[test]
+fn missing_database_url_exits_non_zero_naming_the_variable() {
+    let output = backend().env("BJJ_ENV", "dev-local").output().unwrap();
+
+    assert!(!output.status.success());
+    let logs = String::from_utf8_lossy(&output.stdout);
+    assert!(logs.contains("BJJ_DATABASE_URL: is required"), "{logs}");
+}
+
+#[test]
+fn malformed_database_url_exits_non_zero_without_echoing_it() {
+    let output = backend()
+        .env("BJJ_ENV", "dev-local")
+        .env(
+            "BJJ_DATABASE_URL",
+            "postgres://leaky-user:hunter2@leaky-host:not-a-port/db",
+        )
+        .output()
+        .unwrap();
+
+    assert!(!output.status.success());
+    let logs = String::from_utf8_lossy(&output.stdout);
+    assert!(logs.contains("BJJ_DATABASE_URL"), "{logs}");
+    for part in ["leaky", "hunter2", "not-a-port"] {
+        assert!(!logs.contains(part), "{logs} leaks {part}");
+    }
+}

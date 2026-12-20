@@ -1,0 +1,18 @@
+[package]
+name = "bjj-uow"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Database-independent Unit of Work: transaction context shared across modules without exposing any database types"
+
+[dependencies]
+async-trait.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+cargo_metadata.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
+
+[lints]
+workspace = true

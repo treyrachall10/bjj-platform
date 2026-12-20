@@ -1,0 +1,25 @@
+[package]
+name = "bjj-postgres"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "PostgreSQL access: pool, readiness ping, SQLx Unit of Work and database telemetry"
+
+[dependencies]
+bjj-uow.workspace = true
+
+async-trait.workspace = true
+opentelemetry.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt", "time"] }
+tracing.workspace = true
+
+[dev-dependencies]
+opentelemetry_sdk = { workspace = true, features = ["testing"] }
+tokio = { workspace = true, features = ["time"] }
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true
