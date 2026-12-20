@@ -58,6 +58,38 @@ fn malformed_database_url_exits_non_zero_without_echoing_it() {
     }
 }
 
+#[test]
+fn dev_local_refuses_to_export_telemetry_to_a_remote_host() {
+    let output = backend()
+        .env("BJJ_ENV", "dev-local")
+        .env("BJJ_DATABASE_URL", UNREACHABLE_DATABASE_URL)
+        .env(
+            "OTEL_EXPORTER_OTLP_ENDPOINT",
+            "http://collector.production.example.com",
+        )
+        .output()
+        .unwrap();
+
+    assert!(!output.status.success());
+    let logs = String::from_utf8_lossy(&output.stdout);
+    assert!(logs.contains("OTEL_EXPORTER_OTLP_ENDPOINT"), "{logs}");
+    assert!(!logs.contains("production.example.com"), "{logs}");
+}
+
+#[test]
+fn production_without_a_telemetry_decision_refuses_to_start() {
+    let output = backend()
+        .env("BJJ_ENV", "production")
+        .env("BJJ_DATABASE_URL", UNREACHABLE_DATABASE_URL)
+        .output()
+        .unwrap();
+
+    assert!(!output.status.success());
+    let logs = String::from_utf8_lossy(&output.stdout);
+    assert!(logs.contains("OTEL_SDK_DISABLED"), "{logs}");
+    assert!(!logs.contains('\u{1b}'), "ANSI escape in {logs:?}");
+}
+
 mod shutdown {
     use std::{
         io::{Read, Write},

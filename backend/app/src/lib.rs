@@ -6,5 +6,4 @@
 pub mod composition;
 pub mod config;
 pub mod http;
-pub mod logging;
 pub mod server;

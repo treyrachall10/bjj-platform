@@ -39,15 +39,14 @@ use crate::config::{AppConfig, HttpConfig};
 /// `problem_responses` sits inside `Trace` so its log events carry the request span, and
 /// directly outside `CatchPanic` so it also normalizes panic, CORS, timeout and body-limit errors.
 ///
-/// `config` supplies the HTTP limits and CORS origins; M1-04 takes its section from it too.
+/// `config` supplies the HTTP limits and CORS origins. The telemetry layers need none: they use
+/// the globally installed telemetry providers.
 pub fn stack(router: Router, config: &AppConfig) -> Router {
     let http = &config.http;
-    router.layer(
+    // The telemetry helpers wrap a whole router, so the stack is applied in three steps, innermost
+    // first: the layers below Trace and HttpMetrics, then those two, then request-id.
+    let router = router.layer(
         ServiceBuilder::new()
-            .layer(map_request(discard_client_request_id))
-            .layer(SetRequestIdLayer::new(REQUEST_ID_HEADER, MakeUuidRequestId))
-            .layer(PropagateRequestIdLayer::new(REQUEST_ID_HEADER))
-            // M1-04 inserts Trace and HttpMetrics here.
             .layer(from_fn(problem_responses))
             .layer(CatchPanicLayer::custom(errors::panic_response))
             .layer(cors(http))
@@ -58,6 +57,16 @@ pub fn stack(router: Router, config: &AppConfig) -> Router {
             // Axum's own 2 MiB default would otherwise cap bodies below the configured limit.
             .layer(DefaultBodyLimit::disable())
             .layer(RequestBodyLimitLayer::new(http.max_body_bytes)),
+    );
+    let router = bjj_observability::http::metrics(router, &bjj_observability::meter());
+    // Health probes are counted in metrics but excluded from traces.
+    let router =
+        bjj_observability::http::trace(router, vec![format!("{}/health/", super::v1::PREFIX)]);
+    router.layer(
+        ServiceBuilder::new()
+            .layer(map_request(discard_client_request_id))
+            .layer(SetRequestIdLayer::new(REQUEST_ID_HEADER, MakeUuidRequestId))
+            .layer(PropagateRequestIdLayer::new(REQUEST_ID_HEADER)),
     )
 }
 

@@ -1,7 +1,7 @@
 //! Typed application configuration, built from environment variables in one place.
 //!
 //! This module is the only code that reads the process environment. Each concern has its own
-//! section file (`http`, `database`, later `telemetry`) and one field on [`AppConfig`].
+//! section file (`http`, `telemetry`, `database`) and one field on [`AppConfig`].
 //! Validation collects every problem so a misconfigured deployment sees all of them at once.
 //! Messages name the variable and the expectation, never the offending value, because a value
 //! may be a secret.
@@ -9,9 +9,11 @@
 mod database;
 mod http;
 mod secret;
+mod telemetry;
 
 use std::{fmt, str::FromStr};
 
+pub use bjj_observability::TelemetryConfig;
 use tracing_subscriber::EnvFilter;
 
 pub use database::DatabaseConfig;
@@ -20,6 +22,7 @@ pub use secret::Secret;
 
 const ENV_KEY: &str = "BJJ_ENV";
 const LOG_FILTER_KEY: &str = "RUST_LOG";
+const DEV_LOCAL_LOG_FILTER: &str = "debug,hyper=info,hyper_util=info,h2=info,reqwest=info,rustls=info,opentelemetry_sdk=info,opentelemetry_otlp=info";
 
 /// The deployment environment the process runs in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,7 +43,9 @@ impl Environment {
 
     fn default_log_filter(self) -> &'static str {
         match self {
-            Self::DevLocal => "debug",
+            // Debug for our code only; the HTTP and OpenTelemetry stacks are chatty at debug
+            // and would drown the application's own lines.
+            Self::DevLocal => DEV_LOCAL_LOG_FILTER,
             Self::DevCloud | Self::Production => "info",
         }
     }
@@ -71,6 +76,7 @@ pub struct AppConfig {
     /// `tracing` filter directives; defaults to a level per environment.
     pub log_filter: String,
     pub http: HttpConfig,
+    pub telemetry: TelemetryConfig,
     pub database: DatabaseConfig,
 }
 
@@ -91,12 +97,15 @@ impl AppConfig {
         let log_filter = reader.log_filter(environment);
         let http = HttpConfig::load(&mut reader);
         let database = DatabaseConfig::load(&mut reader);
+        let telemetry =
+            environment.map(|environment| telemetry::load(&mut reader, environment, &log_filter));
 
-        match (reader.issues.is_empty(), environment, database) {
-            (true, Some(environment), Some(database)) => Ok(Self {
+        match (reader.issues.is_empty(), environment, database, telemetry) {
+            (true, Some(environment), Some(database), Some(telemetry)) => Ok(Self {
                 environment,
                 log_filter,
                 http,
+                telemetry,
                 database,
             }),
             _ => Err(ConfigError::new(reader.issues)),
@@ -213,7 +222,7 @@ mod tests {
         let config = load(&[("BJJ_ENV", "dev-local")]).unwrap();
 
         assert_eq!(config.environment, Environment::DevLocal);
-        assert_eq!(config.log_filter, "debug");
+        assert_eq!(config.log_filter, DEV_LOCAL_LOG_FILTER);
         assert_eq!(config.http.bind_addr.to_string(), "127.0.0.1:8080");
         assert_eq!(config.http.request_timeout, Duration::from_secs(30));
         assert_eq!(config.http.max_body_bytes, 1024 * 1024);
@@ -224,11 +233,11 @@ mod tests {
     #[test]
     fn every_environment_is_accepted_with_its_default_log_level() {
         for (name, environment, filter) in [
-            ("dev-local", Environment::DevLocal, "debug"),
+            ("dev-local", Environment::DevLocal, DEV_LOCAL_LOG_FILTER),
             ("dev-cloud", Environment::DevCloud, "info"),
             ("production", Environment::Production, "info"),
         ] {
-            let config = load(&[("BJJ_ENV", name)]).unwrap();
+            let config = load(&[("BJJ_ENV", name), ("OTEL_SDK_DISABLED", "true")]).unwrap();
             assert_eq!(config.environment, environment);
             assert_eq!(config.log_filter, filter);
             assert_eq!(environment.to_string(), name);
@@ -239,6 +248,7 @@ mod tests {
     fn explicit_values_override_defaults() {
         let config = load(&[
             ("BJJ_ENV", "production"),
+            ("OTEL_SDK_DISABLED", "true"),
             ("RUST_LOG", "warn,bjj_backend=info"),
             ("BJJ_HTTP_BIND_ADDR", "0.0.0.0:9000"),
             ("BJJ_HTTP_REQUEST_TIMEOUT_SECS", "5"),
