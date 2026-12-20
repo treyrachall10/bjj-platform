@@ -2,13 +2,18 @@
 #   cp .env.example .env   # optional; every variable has a development default
 #   docker compose up -d --wait
 #   docker compose down -v # stop and delete the database volume
+# Optional Grafana stack (see observability/README.md):
+#   docker compose --profile observability up -d --wait
+#   docker compose --profile observability down -v
 # Requires Docker Compose v2.20.0 or newer (`include`).
 # Backend and frontend run on the host; no message broker and no Auth0 emulator in M1.
 name: bjj-platform
 
-# Compose has no optional `include`, so compose/observability.yaml (M1-07, profile
-# `observability`) is added here as another entry when that slice lands.
 include:
   - path: compose/db.yaml
     # Resolve variables from the root .env, not compose/.env.
+    project_directory: .
+  # Optional stack: every service is in the `observability` profile, so it starts only with
+  # `docker compose --profile observability up -d --wait`.
+  - path: compose/observability.yaml
     project_directory: .
