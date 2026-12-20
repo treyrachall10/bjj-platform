@@ -4,7 +4,9 @@ Mandatory. Do not invent architecture. Do not treat open items as decided. Do no
 
 Full record: [`/cursor/stores/self/docs/architecture.md`](/cursor/stores/self/docs/architecture.md)
 
-Technology approvals come from [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and are listed below. If a skill or rule disagrees with this file or that document, follow this file. If `docs/ARCHITECTURE.md` disagrees with a more specific decision in this file, follow this file. Do not rewrite third-party skill packs to match.
+Technology approvals come from [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and are listed below. `docs/ARCHITECTURE.md` records architecture decisions (what the system is built from and how). `AGENTS.md` carries agent instructions and mandatory coding rules. The two must stay consistent. A discrepancy between them is a defect to fix in the same change that finds it; it is not resolved by precedence.
+
+If a skill or rule disagrees with this file or that document, follow this file. Do not rewrite third-party skill packs to match.
 
 Planner, developer, and reviewer agents must follow these constraints. Do not start application implementation from this file alone.
 
@@ -20,7 +22,7 @@ Planner, developer, and reviewer agents must follow these constraints. Do not st
 
 ## Approved technologies
 
-Approved by the user via `docs/ARCHITECTURE.md` (sections 3, 10, 11, 12, 13, 15, 17) and the earlier decisions recorded here. **Approved means the technology is the choice; it does not mean implement or provision it now.** What lands when is in "Implementation timing" below. Detail beyond this list lives in `docs/ARCHITECTURE.md`; where it contradicts a more specific decision in this file, this file wins.
+Approved by the user via `docs/ARCHITECTURE.md` (sections 3, 10, 11, 12, 13, 15, 17) and the earlier decisions recorded here. **Approved means the technology is the choice; it does not mean implement or provision it now.** What lands when is in "Implementation timing" below. Detail beyond this list lives in `docs/ARCHITECTURE.md`, which must stay consistent with this file.
 
 | Area | Approved technology |
 | --- | --- |
@@ -30,10 +32,10 @@ Approved by the user via `docs/ARCHITECTURE.md` (sections 3, 10, 11, 12, 13, 15,
 | Identity | Auth0 |
 | Video processing | FFmpeg, in independently deployed workers |
 | Backend and worker hosting | Google Cloud Run |
-| Message broker (durable messaging) | Google Cloud Pub/Sub |
-| Internal event bus | Tokio messaging primitives; only for loss-tolerant events that do not need durability (ARCHITECTURE.md section 6.3) |
+| Message broker | Google Cloud Pub/Sub, for durable messaging and critical background jobs (including video processing jobs) |
+| Internal event bus | Tokio messaging primitives; approved only for loss-tolerant, non-critical in-process events. Never for critical workflows, durable messaging, or background jobs (ARCHITECTURE.md section 6.3) |
 | Object storage | Cloudflare R2 |
-| CDN | Cloudflare CDN (one CDN initially) |
+| CDN | Cloudflare CDN (one CDN initially). The CDN is the delivery target; CDN integration is added later, and R2 presigned URLs are acceptable for private delivery until then |
 | Secrets management (cloud) | Google Cloud Secret Manager |
 | Frontend | Next.js (React), TypeScript, Tailwind CSS |
 | Frontend hosting | Vercel |
@@ -54,7 +56,8 @@ Approved technologies are adopted when the milestone that needs them is planned,
 | Frontend scaffolding with Next.js, TypeScript, Tailwind CSS and the three environment configurations | M1 | PRD M1 "application scaffolding"; frontend state and component architecture stay open |
 | Migration layout and execution mechanism for SQLx Migrate | Decided during backend scaffolding (M1); each module's migrations arrive with the milestone that creates its schema | ARCHITECTURE.md section 7.3 |
 | Auth0 integration and JWT validation middleware | M2 | PRD M2 "authentication and account functionality" |
-| Object storage (R2), CDN, signed delivery, upload, retention for class footage | M4 | PRD M4 "uploading, publishing, playback, and retention" |
+| Object storage (R2), presigned-URL delivery, upload, retention for class footage | M4 | PRD M4 "uploading, publishing, playback, and retention" |
+| Cloudflare CDN integration for video delivery | Milestone not yet assigned (after initial presigned-URL delivery) | Added later by user decision |
 | Message broker (Pub/Sub), FFmpeg workers, worker hosting on Cloud Run, job tracking | M5 | PRD M5 "background processing" |
 | Production deployment | M7 | PRD M7 "deployment" |
 | Optional local observability Compose stack | Milestone not yet assigned | Layout also open |
@@ -62,7 +65,7 @@ Approved technologies are adopted when the milestone that needs them is planned,
 | Vercel frontend hosting setup | Milestone not yet assigned | Needed once a deployed frontend exists |
 | GitHub Actions CI and deployment pipelines | Milestone not yet assigned | ARCHITECTURE.md section 17 defers pipeline detail |
 | OpenAPI generation and Swagger UI | Milestone not yet assigned | |
-| Tokio in-process event bus | Milestone not yet assigned | Only when a loss-tolerant cross-module event requirement exists |
+| Tokio in-process event bus | Milestone not yet assigned | Only when a loss-tolerant, non-critical in-process event requirement exists |
 | Test framework selection and `docs/TESTING.md` | Milestone not yet assigned | PRD M7 covers integrated testing; feature work must include tests earlier |
 
 ## Module layers
@@ -143,11 +146,11 @@ RFC 9457 Problem Details (`application/problem+json`) with `type`, `title`, `sta
 
 ## Background work and video
 
-- Message queue for async work (Google Cloud Pub/Sub approved; lands with background processing, see Implementation timing). FFmpeg workers are independent of the backend and scale on processing demand.
+- Message queue for async work. Google Cloud Pub/Sub is used for durable messaging and critical background jobs, including video processing jobs (lands with background processing, see Implementation timing). The in-process Tokio event bus is only for loss-tolerant, non-critical in-process events; critical workflows must not depend on it. FFmpeg workers are independent of the backend and scale on processing demand.
 - Do not block HTTP on video processing. Persist job tracking for status.
 - Video files in object storage, not PostgreSQL; metadata and ownership in PostgreSQL.
-- CDN for delivery; private origin. Signed URLs or cookies for protected video.
-- Clients fetch video from delivery infrastructure, not through the app backend.
+- The CDN is the delivery target; the origin stays private. CDN integration is added later. Until then, R2 presigned URLs are acceptable for protected video. Once the CDN is integrated, use signed URLs or cookies.
+- Clients fetch video from delivery infrastructure (CDN, or storage presigned URLs until CDN integration), not through the app backend.
 - One CDN initially (Cloudflare CDN, approved), path-based config for class footage vs personal rolls.
 - Do not cache unprocessed uploads.
 
@@ -236,7 +239,8 @@ Do not implement, assume, or invent these. Each is open in `docs/ARCHITECTURE.md
 - API rate-limiting mechanism.
 - Database connection pooling configuration.
 - Frontend architecture and state: component organization, server and client state, routing conventions, design system, authentication and API request flows.
-- Video job lifecycle: message contracts, queue contracts, retries and dead-letter handling, idempotency, completion, concurrency and execution limits, whether Cloud Run services or Cloud Run Jobs run workers, transactional outbox.
+- Video job lifecycle: message contracts, queue contracts, retries and dead-letter handling, idempotency, completion, concurrency and execution limits, whether workers must move from Cloud Run services (the initial approach, ARCHITECTURE.md section 12) to Cloud Run Jobs, transactional outbox.
+- Whether contracts crates may also hold public event definitions. `docs/ARCHITECTURE.md` section 6.1 lists them; this file lists interfaces, DTOs, and public error types. Unanswered question for the user; keep both as written until answered.
 - Upload protocols, CDN authorization mechanism, cache keys, invalidation, byte-range and expiration policy.
 - Collector deployment topology.
 - Specific SLIs, SLOs, and alert thresholds (defined per feature); telemetry retention policies.

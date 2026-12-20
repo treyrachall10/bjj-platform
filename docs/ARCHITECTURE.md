@@ -63,7 +63,7 @@ flowchart TD
     OTel --> Grafana
 ```
 
-This diagram represents the target logical architecture. Detailed deployment, video authorization, and processing result mechanisms will be refined during feature implementation.
+This diagram represents the target logical architecture. Initial private video delivery may use R2 presigned URLs directly instead of the CDN path shown; CDN integration is added later (section 11.3). Detailed deployment, video authorization, and processing result mechanisms will be refined during feature implementation.
 
 ## 3. Technology Stack
 
@@ -282,7 +282,7 @@ These calls may be asynchronous Rust methods but do not require network communic
 
 ### 6.3 In-Process Event Bus
 
-Use an in-process event bus built using Tokio messaging primitives for noncritical asynchronous cross-module communication.
+Use an in-process event bus built using Tokio messaging primitives only for loss-tolerant, non-critical in-process events. Durable messaging and critical background jobs use Pub/Sub (section 6.4), never this bus.
 
 ```mermaid
 flowchart TD
@@ -304,7 +304,7 @@ Critical workflows must not depend on successful delivery of in-memory events.
 
 ### 6.4 Durable Messaging
 
-Use Google Cloud Pub/Sub for:
+Use Google Cloud Pub/Sub for durable messaging and critical background jobs, including:
 
 - Critical asynchronous operations.
 - Durable cross-module events.
@@ -472,7 +472,7 @@ Use Auth0 as the identity provider.
 Authentication middleware must:
 
 1. Receive the JWT access token.
-2. Validate its signature and required claims.
+2. Validate its signature, expiration, issuer, audience, and required claims.
 3. Extract the Auth0 subject identifier.
 4. Resolve the associated internal user UUID through Account Management's public API.
 5. Pass authenticated user context to application handlers.
@@ -564,9 +564,9 @@ Detailed upload protocols, multipart uploads, validation, and failure recovery w
 
 ### 11.3 Content Delivery Network
 
-Use Cloudflare CDN for video delivery.
+Cloudflare CDN is the target mechanism for video delivery. CDN integration is added later. Until then, R2 presigned URLs are acceptable for initial private delivery (approved).
 
-The CDN will handle geographic request routing and eligible edge caching.
+Once integrated, the CDN will handle geographic request routing and eligible edge caching.
 
 Clients request video content through a consistent delivery endpoint rather than selecting cache locations themselves.
 
@@ -576,7 +576,7 @@ Private video content must not become publicly accessible through CDN configurat
 
 Evaluate edge authorization using Cloudflare Workers or an equivalent mechanism that validates authorization before serving cached content.
 
-Native R2 presigned URLs may be used for initial private delivery if CDN authorization is not yet implemented.
+Native R2 presigned URLs are the accepted initial delivery mechanism, before CDN integration. Objects stay private either way. Clients still fetch video from delivery infrastructure (storage presigned URLs now, the CDN later), not through the application backend.
 
 The exact CDN authorization mechanism, cache keys, byte-range behavior, expiration policies, and cache invalidation strategy will be finalized during video delivery implementation.
 
@@ -973,11 +973,11 @@ Deferred decisions must not block development of unrelated capabilities.
 
 ## 21. Architecture Governance
 
-This document serves as the technical architecture source of truth.
+This document records architecture decisions. `AGENTS.md` carries agent instructions and mandatory coding rules. The two must stay consistent. A discrepancy between them is a defect to fix in the same change that finds it; it is not resolved by precedence.
 
 - `docs/PRD.md` defines product requirements and MVP scope.
-- `docs/ARCHITECTURE.md` defines the technical system design.
-- `AGENTS.md` defines mandatory engineering and architectural instructions.
+- `docs/ARCHITECTURE.md` defines the technical system design and architecture decisions.
+- `AGENTS.md` defines agent instructions and mandatory coding rules.
 - `docs/TESTING.md` defines testing standards.
 - `docs/adr/` records significant architecture decisions and their rationale.
 
