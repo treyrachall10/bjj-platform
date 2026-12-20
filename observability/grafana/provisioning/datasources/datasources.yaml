@@ -1,0 +1,49 @@
+apiVersion: 1
+
+# Fixed UIDs so the dashboard and the cross-datasource links stay stable.
+datasources:
+  - name: Prometheus
+    uid: bjj-prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      httpMethod: POST
+      timeInterval: 15s
+
+  - name: Loki
+    uid: bjj-loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    editable: false
+    jsonData:
+      # Log line -> trace. The OTLP trace id arrives as structured metadata `trace_id`.
+      derivedFields:
+        - name: TraceID
+          matcherType: label
+          matcherRegex: trace_id
+          url: "$${__value.raw}"
+          datasourceUid: bjj-tempo
+          urlDisplayLabel: View trace
+
+  - name: Tempo
+    uid: bjj-tempo
+    type: tempo
+    access: proxy
+    url: http://tempo:3200
+    editable: false
+    jsonData:
+      # Span -> logs of the same trace and service.
+      tracesToLogsV2:
+        datasourceUid: bjj-loki
+        spanStartTimeShift: "-5m"
+        spanEndTimeShift: "5m"
+        filterByTraceID: true
+        filterBySpanID: false
+        customQuery: true
+        query: '{service_name="$${__span.tags["service.name"]}"} | trace_id="$${__span.traceId}"'
+      nodeGraph:
+        enabled: false
