@@ -3,10 +3,10 @@
 use std::{future::Future, io, net::SocketAddr};
 
 use axum::Router;
-use tokio::net::TcpListener;
-use tracing::{error, info};
+use tokio::{net::TcpListener, sync::oneshot};
+use tracing::{error, info, warn};
 
-use crate::{composition, config::AppConfig};
+use crate::{composition, config::AppConfig, http::errors};
 
 #[derive(Debug, thiserror::Error)]
 pub enum RunError {
@@ -20,7 +20,8 @@ pub enum RunError {
     Serve(#[source] io::Error),
 }
 
-/// Runs the backend until SIGTERM or SIGINT, draining in-flight requests before returning.
+/// Runs the backend until SIGTERM or SIGINT, draining in-flight requests before returning. The
+/// drain is bounded by the request timeout.
 pub async fn run(config: AppConfig) -> Result<(), RunError> {
     info!(
         version = env!("CARGO_PKG_VERSION"),
@@ -29,6 +30,8 @@ pub async fn run(config: AppConfig) -> Result<(), RunError> {
         "starting backend"
     );
 
+    errors::install_panic_hook();
+    let drain_deadline = config.http.request_timeout;
     let router = composition::compose(&config);
     let addr = config.http.bind_addr;
     let listener = TcpListener::bind(addr)
@@ -38,15 +41,35 @@ pub async fn run(config: AppConfig) -> Result<(), RunError> {
         info!(%local_addr, "listening");
     }
 
-    serve(listener, router, async {
-        let signal = shutdown_signal().await;
-        info!(
-            signal,
-            "shutdown signal received, draining in-flight requests"
-        );
-    })
-    .await
-    .map_err(RunError::Serve)?;
+    let (begin_drain, drain_requested) = oneshot::channel::<()>();
+    let serving = serve(listener, router, async {
+        let _ = drain_requested.await;
+    });
+    tokio::pin!(serving);
+
+    let result = tokio::select! {
+        result = &mut serving => result,
+        signal = shutdown_signal() => {
+            info!(
+                signal,
+                "shutdown signal received, draining in-flight requests"
+            );
+            let _ = begin_drain.send(());
+            // Every request is bounded by the request timeout, so draining takes at most that
+            // long; the deadline also covers connections that never become idle.
+            match tokio::time::timeout(drain_deadline, &mut serving).await {
+                Ok(result) => result,
+                Err(_) => {
+                    warn!(
+                        deadline_secs = drain_deadline.as_secs(),
+                        "drain deadline exceeded, dropping remaining connections"
+                    );
+                    Ok(())
+                }
+            }
+        }
+    };
+    result.map_err(RunError::Serve)?;
 
     info!("shutdown complete");
     Ok(())
