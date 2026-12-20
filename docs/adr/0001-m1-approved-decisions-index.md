@@ -26,7 +26,7 @@ Every decision below was approved with the plan's recommended answer.
 | D10 | Health endpoints | `GET /api/v1/health/live` and `GET /api/v1/health/ready`, unauthenticated, with the response shape defined in the plan. | M1-02, M1-05, M1-08 |
 | D11 | Problem Details | `type` is `about:blank` until a problem-type catalog is decided; `instance` is `urn:uuid:<request-id>`. | M1-03 |
 | D12 | Telemetry transport and guards | OTLP over HTTP/protobuf with standard `OTEL_*` variables; metric names as in the plan; health probes excluded from traces but kept in metrics; dev-local refuses non-local export without an explicit override. | M1-04, M1-05 |
-| D13 | Reconcile `docs/ARCHITECTURE.md` with `AGENTS.md` | Done as a separate, human-approved documentation pull request, not as part of any M1 slice. | outside M1 slices |
+| D13 | Reconcile `docs/ARCHITECTURE.md` with `AGENTS.md` | The `AGENTS.md` and `docs/ARCHITECTURE.md` alignment is in progress in docs PR [#4](https://github.com/treyrachall10/bjj-platform/pull/4), separate from the M1 slices. This ADR records the user's approval of D1 to D16, including the M1 assignments for testing, CI, the local observability stack, and the configuration approach. | outside M1 slices |
 | D14 | Backend Dockerfile | Deferred to the first deployment-related milestone. Not part of M1. | none |
 | D15 | PostgreSQL major version in Compose | The latest Supabase-supported major version, verified at implementation time (likely 17). | M1-06 |
 | D16 | PRD status and M1 acceptance criteria | `docs/PRD.md` is confirmed as approved, and the derived M1 acceptance criteria in plan section 1 are accepted. | all M1 slices |

@@ -1,6 +1,6 @@
 # Architecture Decision Records
 
-An ADR records one significant architectural or engineering decision, the context it was made in, and its consequences. `AGENTS.md` and `docs/ARCHITECTURE.md` remain the governing constraints; an ADR explains and dates a decision, it does not override them.
+An ADR records one significant architectural or engineering decision, the context it was made in, and its consequences. ADRs record decisions the user has approved. A discrepancy between an ADR and `AGENTS.md` or `docs/ARCHITECTURE.md` is a defect to fix in those documents.
 
 ## Conventions
 
