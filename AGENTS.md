@@ -37,7 +37,7 @@ Approved by the user via `docs/ARCHITECTURE.md` (sections 3, 10, 11, 12, 13, 15,
 | Object storage | Cloudflare R2 |
 | CDN | Cloudflare CDN (one CDN initially). The CDN is the delivery target; CDN integration is added later, and R2 presigned URLs are acceptable for private delivery until then |
 | Secrets management (cloud) | Google Cloud Secret Manager |
-| Frontend | Next.js (React) with the App Router, TypeScript, Tailwind CSS, npm |
+| Frontend | Next.js (React) with the App Router, TypeScript, Tailwind CSS, npm; feature-based architecture with the smart/presentational component pattern (see "Frontend architecture") |
 | Frontend hosting | Vercel |
 | API documentation | OpenAPI with Swagger UI |
 | Observability | OpenTelemetry, `tracing` ecosystem, OpenTelemetry Collector, Grafana Cloud (cloud environments) |
@@ -58,7 +58,7 @@ Approved technologies are adopted when the milestone that needs them is planned,
 | Local development environment: root `compose.yaml` including `compose/db.yaml` (PostgreSQL, default profile); backend and frontend run on the host; no broker and no Auth0 emulator | M1 | PRD M1 "development environments"; D4, D15 |
 | Optional local observability Compose profile (`compose/observability.yaml`: Collector, Grafana, Loki, Prometheus, Tempo) | M1 | D4 |
 | Environment configuration: plain environment variables with a typed config struct, committed non-secret per-environment files (`config/`, `frontend/env/`), secrets via untracked local files or platform environment variables; no config crate and no secrets provider wired | M1 | D3 |
-| Frontend scaffolding: TypeScript, Next.js App Router, Tailwind CSS, npm with pinned Node LTS, minimal page, three environment configurations; no UI or state libraries | M1 | PRD M1 "application scaffolding"; D7 |
+| Frontend scaffolding: TypeScript, Next.js App Router, Tailwind CSS, npm with pinned Node LTS, minimal page, three environment configurations; no UI or state libraries; no feature directories | M1 | PRD M1 "application scaffolding"; D7 |
 | Testing foundation: `cargo test` with `#[tokio::test]`, API tests via `tower::ServiceExt::oneshot`, real PostgreSQL for database tests, hand-written fakes for ports, architecture tests via `cargo_metadata`; Vitest with Testing Library; Playwright; `docs/TESTING.md`; no coverage thresholds | M1 | D1 |
 | GitHub Actions CI only (formatting, linting, build, tests, architecture tests, dependency and secret checks, frontend checks, one aggregate required check) | M1 | D2 |
 | Migration layout and execution mechanism for SQLx Migrate | Proposed by M2's plan when the first table exists; each module's migrations arrive with the milestone that creates its schema | D5; ARCHITECTURE.md section 7.3 |
@@ -70,9 +70,53 @@ Approved technologies are adopted when the milestone that needs them is planned,
 | Deployment (CD) pipelines, container registry, cloud authentication | Milestone not yet assigned | D2 limits M1 to CI only |
 | Backend Dockerfile and container image build | Milestone not yet assigned (first deployment-related milestone) | D14 defers it |
 | dev-cloud provisioning (Cloud Run, Supabase, Secret Manager, Grafana Cloud, other cloud resources) | Milestone not yet assigned | ARCHITECTURE.md section 13 gives no milestone |
+| Frontend feature directories and domain code per the approved structure | Created when the milestone implementing each domain needs them; none in M1 | Frontend architecture decision |
 | Vercel frontend hosting setup | Milestone not yet assigned | Needed once a deployed frontend exists |
 | OpenAPI generation and Swagger UI | Milestone not yet assigned; not in M1 | D6 |
 | Tokio in-process event bus | Milestone not yet assigned | Only when a loss-tolerant, non-critical in-process event requirement exists |
+
+## Frontend architecture (approved)
+
+Approved by the user and recorded in `docs/ARCHITECTURE.md` section 10.1. Feature-based architecture with the Next.js App Router and the smart/presentational component pattern. This is approved structure, not a mandate to create it: Project Foundation (M1) creates no feature directories and no business functionality, and directories are created only when a domain needs them. The structure below lives under `frontend/` and is illustrative of the pattern:
+
+```text
+src/
+├── app/
+│   ├── gym/
+│   │   ├── page.tsx
+│   │   ├── members/
+│   │   │   ├── page.tsx
+│   │   │   └── _components/
+│   │   ├── _components/
+│   │   ├── _containers/
+│   │   └── _data-access/
+│   │       ├── api/
+│   │       ├── store/
+│   │       └── types/
+│   ├── account/
+│   ├── class-footage/
+│   └── personal-roll/
+└── shared/
+    ├── components/
+    ├── hooks/
+    ├── api/
+    └── utils/
+```
+
+Underscore-prefixed folders are private to Next.js routing (not routes). Planner, developer, reviewer, and ui-validator agents must follow these rules:
+
+- Organize functionality by business domain.
+- Use Next.js file-based routing and nested routes.
+- Pages act as smart components by default.
+- Presentational components receive data and callbacks through props.
+- Introduce independent smart containers only when justified by complexity, independent data fetching, or reusable behavior.
+- Centralize domain-specific API calls within `_data-access/api`.
+- Use `_data-access/store` for shared domain state when necessary.
+- Execute independent API requests in parallel and avoid redundant requests.
+- Prefer server-side data fetching where appropriate.
+- Keep domain-specific functionality within its domain; place genuinely reusable functionality in `shared/`.
+- Create directories and abstractions only when needed.
+- No state management library is selected yet. Do not add one.
 
 ## Module layers
 
@@ -244,7 +288,7 @@ Do not implement, assume, or invent these. Each is open in `docs/ARCHITECTURE.md
 - API pagination conventions.
 - API rate-limiting mechanism.
 - Database connection pooling configuration.
-- Frontend architecture and state beyond the M1 scaffold: component organization, server and client state, routing conventions, design system, authentication and API request flows.
+- Frontend state management library (and any server-state or data-fetching library), design system and UI component library, frontend authentication flow, and detailed API request flow beyond the approved frontend architecture rules.
 - Video job lifecycle: message contracts, queue contracts, retries and dead-letter handling, idempotency, completion, concurrency and execution limits, whether workers must move from Cloud Run services (the initial approach, ARCHITECTURE.md section 12) to Cloud Run Jobs, transactional outbox.
 - Whether contracts crates may also hold public event definitions. `docs/ARCHITECTURE.md` section 6.1 lists them; this file lists interfaces, DTOs, and public error types. Unanswered question for the user; keep both as written until answered.
 - Upload protocols, CDN authorization mechanism, cache keys, invalidation, byte-range and expiration policy.

@@ -536,7 +536,56 @@ Initially host the frontend through Vercel.
 
 Project Foundation (M1) scaffolds the frontend with TypeScript, the Next.js App Router, Tailwind CSS, and npm (Node LTS pinned), with a minimal page and no UI or state libraries.
 
-Detailed component organization, server-state management, client-state management, routing conventions, and design system decisions remain deferred; the M1 scaffold does not decide them.
+### 10.1 Frontend Code Architecture
+
+Approved decision: the frontend uses a feature-based architecture with the Next.js App Router and the smart/presentational component pattern. Code is organized by business domain, and each domain lives under its route segment in `app/`. The following structure illustrates the pattern. It lives under `frontend/`, and directories are created only when needed, so nothing here requires creating every directory up front.
+
+```text
+src/
+├── app/
+│   ├── gym/
+│   │   ├── page.tsx
+│   │   ├── members/
+│   │   │   ├── page.tsx
+│   │   │   └── _components/
+│   │   ├── _components/
+│   │   ├── _containers/
+│   │   └── _data-access/
+│   │       ├── api/
+│   │       ├── store/
+│   │       └── types/
+│   ├── account/
+│   ├── class-footage/
+│   └── personal-roll/
+└── shared/
+    ├── components/
+    ├── hooks/
+    ├── api/
+    └── utils/
+```
+
+Folders prefixed with an underscore (`_components`, `_containers`, `_data-access`) are private folders: Next.js does not treat them as routes.
+
+Rules:
+
+- Organize functionality by business domain.
+- Use Next.js file-based routing and nested routes.
+- Pages act as smart components by default.
+- Presentational components receive data and callbacks through props.
+- Introduce independent smart containers only when justified by complexity, independent data fetching, or reusable behavior.
+- Centralize domain-specific API calls within `_data-access/api`.
+- Use `_data-access/store` for shared domain state when necessary.
+- Execute independent API requests in parallel and avoid redundant requests.
+- Prefer server-side data fetching where appropriate.
+- Keep domain-specific functionality within its domain; place genuinely reusable functionality in `shared/`.
+- Create directories and abstractions only when needed.
+- No state management library is selected yet. Do not add one.
+
+Project Foundation (M1) does not create these directories or any business functionality. They appear as each domain is implemented.
+
+Still deferred: the state management library (if any), the design system and UI component library, the frontend authentication flow, and detailed API request flow beyond the rules above.
+
+Server-state and client-state management libraries and the design system remain deferred; the M1 scaffold does not decide them.
 
 ## 11. Video Storage and Delivery
 
@@ -957,7 +1006,7 @@ Create contracts crates, shared components, and infrastructure directories when 
 
 The following decisions will be resolved during scaffolding or relevant feature development:
 
-- Frontend component organization and state management.
+- Frontend state management library selection (component organization and routing conventions are approved; see section 10.1), design system, and UI component library.
 - Detailed frontend authentication and API request flows.
 - Local authentication and managed-service emulation.
 - Infrastructure as Code tooling.
