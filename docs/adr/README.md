@@ -18,4 +18,5 @@ An ADR records one significant architectural or engineering decision, the contex
 | [0001](0001-m1-approved-decisions-index.md) | M1 approved decisions index | Accepted |
 | [0002](0002-backend-workspace-and-composition-root.md) | Backend workspace, composition root and liveness | Accepted |
 | [0006](0006-local-compose-postgres.md) | Local development environment with Docker Compose and PostgreSQL | Accepted |
+| [0007](0007-local-observability-stack.md) | Optional local observability stack (Collector, Grafana, Loki, Prometheus, Tempo) | Accepted |
 | [0008](0008-frontend-foundation.md) | Frontend foundation | Accepted |

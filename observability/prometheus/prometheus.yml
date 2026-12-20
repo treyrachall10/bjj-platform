@@ -1,0 +1,12 @@
+# Metrics arrive by remote write from the Collector (--web.enable-remote-write-receiver).
+# The only scrape targets are the stack's own components (meta-monitoring, optional).
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+  - job_name: otel-collector
+    static_configs:
+      - targets: ["otel-collector:8888"]
