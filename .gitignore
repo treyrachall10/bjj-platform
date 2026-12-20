@@ -1,0 +1,31 @@
+# Rust
+target/
+**/*.rs.bk
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+npm-debug.log*
+coverage/
+playwright-report/
+test-results/
+
+# Environment files and secrets: only *.example files are tracked.
+.env
+.env.*
+!*.example
+*.secrets.env
+
+# Local data volumes
+.data/
+pgdata/
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
