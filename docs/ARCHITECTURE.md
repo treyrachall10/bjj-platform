@@ -249,6 +249,8 @@ Prefer concrete types for internal dependencies when abstraction provides no mea
 
 Avoid unnecessary traits, speculative abstractions, and duplicated interfaces.
 
+Async ports and contracts traits (M2 onward) use the `async-trait` crate: traits stay object-safe and futures are boxed. This is an accepted tradeoff against hand-written `Box::pin` futures.
+
 ## 6. Cross-Module Communication
 
 ### 6.1 Public Module Contracts
