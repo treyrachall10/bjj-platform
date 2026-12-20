@@ -10,12 +10,13 @@ publish = false
 
 [workspace.dependencies]
 axum = "0.8"
+futures-util = { version = "0.3", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal"] }
 tower = { version = "0.5", features = ["util"] }
-tower-http = { version = "0.7", default-features = false, features = ["trace"] }
+tower-http = { version = "0.7", features = ["catch-panic", "cors", "limit", "request-id", "timeout", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 # OpenTelemetry crates release in lockstep (0.33.x) and their API still changes between minor
@@ -27,11 +28,13 @@ opentelemetry-otlp = { version = "0.33", default-features = false, features = ["
 opentelemetry_sdk = { version = "0.33", features = ["trace", "metrics", "logs"] }
 tracing-opentelemetry = "0.34"
 url = { version = "2.5", default-features = false }
+uuid = { version = "1", features = ["v4"] }
 
 bjj-account = { path = "modules/account" }
 bjj-class-footage = { path = "modules/class_footage" }
 bjj-gym = { path = "modules/gym" }
 bjj-observability = { path = "shared/observability" }
+bjj-http = { path = "shared/http" }
 bjj-personal-roll = { path = "modules/personal_roll" }
 
 [workspace.lints.rust]

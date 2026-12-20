@@ -20,8 +20,9 @@ const MAX_REQUEST_ID_LEN: usize = 64;
 /// headers, query strings or bodies. Requests whose route starts with one of
 /// `excluded_route_prefixes` (health probes) get no span.
 ///
-/// Server errors are logged at ERROR by `tower-http`'s failure handler inside the span, and
-/// every completed request at DEBUG.
+/// Every completed request is logged at DEBUG. Server errors are not logged here: the problem
+/// responses middleware (`bjj-http`) already logs each one at ERROR inside this span, and the
+/// span itself is marked as an error.
 pub fn trace(router: Router, excluded_route_prefixes: Vec<String>) -> Router {
     let excluded: Arc<[String]> = excluded_route_prefixes.into();
     router.layer(
@@ -29,6 +30,7 @@ pub fn trace(router: Router, excluded_route_prefixes: Vec<String>) -> Router {
             .make_span_with(move |request: &Request<Body>| make_span(request, &excluded))
             .on_request(())
             .on_eos(())
+            .on_failure(())
             .on_response(on_response),
     )
 }

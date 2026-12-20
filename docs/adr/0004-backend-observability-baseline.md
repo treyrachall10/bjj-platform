@@ -35,6 +35,7 @@
 
 - New dependencies: the OpenTelemetry set above, `tower-http` (`trace`), `reqwest` with rustls (through `opentelemetry-http`), and dev-only `opentelemetry-proto` and `prost` for decoding the test receiver's payloads.
 - Request spans correlate to error responses through the `request.id` span attribute (the id in `x-request-id` and in `instance` once M1-03's request-id layer is in); the trace id itself is not in the problem body (D11 uses the request id).
+- A server error is logged once, at ERROR, by the problem responses middleware (`bjj-http`, M1-03) inside the request span; the trace layer logs completed requests at DEBUG and sets the span status but does not log failures itself (`tower-http`'s default failure handler would duplicate it).
 - Health probes are absent from traces by default; trace verification needs another route (a 404 is traced).
 - Metric export interval defaults to 15 s in dev-local and 60 s elsewhere (`OTEL_METRIC_EXPORT_INTERVAL`, milliseconds). Request duration covers handling until the response head; streaming bodies are not timed, and a request whose client disconnects early is not recorded.
 - Database, pool and transaction telemetry arrive with M1-05 using `bjj_observability::meter()`. Cross-module, external-call and background-job spans follow the `tracing` span conventions (documented in M1-12) and first appear with the code that makes those calls.

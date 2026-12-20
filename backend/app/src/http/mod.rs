@@ -1,5 +1,6 @@
 //! HTTP surface of the composition root: the versioned API router and the middleware stack.
 
+pub mod errors;
 mod health;
 pub mod layers;
 pub mod v1;
