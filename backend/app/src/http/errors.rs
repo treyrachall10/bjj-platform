@@ -34,6 +34,6 @@ pub fn install_panic_hook() {
             .downcast_ref::<&'static str>()
             .copied()
             .unwrap_or("message withheld");
-        error!(file, line, message, "panic");
+        error!(file, line, panic.message = message, "panic");
     }));
 }

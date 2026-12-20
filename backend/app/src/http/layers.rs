@@ -27,17 +27,17 @@ use crate::config::{AppConfig, HttpConfig};
 /// the order stays fixed (metrics sit outside panic catching and timeouts so 500 and timeout
 /// responses are counted):
 ///
-/// 1. `SetRequestId` / `PropagateRequestId`, then `problem_responses` (M1-03)
+/// 1. `SetRequestId` / `PropagateRequestId` (M1-03)
 /// 2. `Trace` (M1-04)
 /// 3. `HttpMetrics` (M1-04)
-/// 4. `CatchPanic` (M1-03)
+/// 4. `problem_responses` (M1-03), then `CatchPanic` (M1-03)
 /// 5. `Cors` (M1-03)
 /// 6. `Timeout` (M1-03)
 /// 7. `BodyLimit` (M1-03)
 /// 8. reserved: JWT authentication (M2); health endpoints stay exempt
 ///
-/// `problem_responses` shares position 1 because it needs the request id and must wrap every
-/// layer whose error responses it normalizes.
+/// `problem_responses` sits inside `Trace` so its log events carry the request span, and
+/// directly outside `CatchPanic` so it also normalizes panic, CORS, timeout and body-limit errors.
 ///
 /// `config` supplies the HTTP limits and CORS origins; M1-04 takes its section from it too.
 pub fn stack(router: Router, config: &AppConfig) -> Router {
@@ -47,8 +47,8 @@ pub fn stack(router: Router, config: &AppConfig) -> Router {
             .layer(map_request(discard_client_request_id))
             .layer(SetRequestIdLayer::new(REQUEST_ID_HEADER, MakeUuidRequestId))
             .layer(PropagateRequestIdLayer::new(REQUEST_ID_HEADER))
-            .layer(from_fn(problem_responses))
             // M1-04 inserts Trace and HttpMetrics here.
+            .layer(from_fn(problem_responses))
             .layer(CatchPanicLayer::custom(errors::panic_response))
             .layer(cors(http))
             .layer(TimeoutLayer::with_status_code(

@@ -60,20 +60,21 @@ Shared resources are built in `composition.rs`, not in `http/`. The pool is hand
 
 ### Middleware order, outermost first
 
-1. request id (`x-request-id`: client value discarded, UUID v4 set, echoed on the response), then `problem_responses`
+1. request id (`x-request-id`: client value discarded, UUID v4 set, echoed on the response)
 2. `Trace`
 3. `HttpMetrics`
-4. `CatchPanic`
-5. `Cors`
-6. `Timeout`
-7. `BodyLimit`
-8. reserved: JWT authentication (health endpoints stay exempt)
+4. `problem_responses`
+5. `CatchPanic`
+6. `Cors`
+7. `Timeout`
+8. `BodyLimit`
+9. reserved: JWT authentication (health endpoints stay exempt)
 
-Metrics sit outside panic catching and timeouts so 500 and timeout responses are counted. `problem_responses` shares position 1 because it needs the request id and wraps the layers whose errors it normalizes. Only M1-04 (`Trace`, `HttpMetrics`) and M2 (JWT) add layers, at their position in `http/layers.rs::stack()`.
+Metrics sit outside panic catching and timeouts so 500 and timeout responses are counted. `problem_responses` sits inside `Trace` so its log events carry the request span and trace id, and directly outside `CatchPanic` so it normalizes the errors of every layer below it. Only M1-04 (`Trace`, `HttpMetrics`) and M2 (JWT) add layers, at their position in `http/layers.rs::stack()`.
 
 ## Errors
 
-Every 4xx and 5xx response is `application/problem+json` with `type` (`about:blank`), `title`, `status`, `detail` and `instance` (`urn:uuid:<x-request-id>`), including unmatched routes (404), wrong methods (405), extractor rejections (400, 415, 422), oversized bodies (413), timeouts (504) and handler panics (500). 5xx `detail` is always fixed text; request data, headers and bodies are not logged.
+Every 4xx and 5xx response is `application/problem+json` with `type` (`about:blank`), `title`, `status`, `detail` and `instance` (`urn:uuid:<x-request-id>`), including unmatched routes (404), wrong methods (405), extractor rejections (400, 415, 422), oversized bodies (413), timeouts (504) and handler panics (500). Any 5xx response is replaced by the generic problem for its status, whatever its content type, so `detail` is always fixed text; request data, headers and bodies are not logged.
 
 A module maps its typed error to a problem in its presentation layer and never builds status codes elsewhere:
 
@@ -81,7 +82,7 @@ A module maps its typed error to a problem in its presentation layer and never b
 ProblemDetails::new(StatusCode::CONFLICT).with_detail("A gym with this name already exists.")
 ```
 
-Return it (or a type whose `IntoResponse` produces it) from the handler; the middleware adds `instance`. Return errors as problems, not as ad-hoc JSON: other JSON error bodies are passed through unchanged.
+Return it (or a type whose `IntoResponse` produces it) from the handler; the middleware adds `instance`. Return errors as problems, not as ad-hoc JSON: a non-problem 4xx JSON body is passed through unchanged (5xx bodies never are).
 
 ## Configuration
 

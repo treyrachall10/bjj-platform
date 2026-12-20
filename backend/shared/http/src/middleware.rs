@@ -17,16 +17,19 @@ const MAX_PLAIN_DETAIL_BYTES: usize = 512;
 
 /// Makes every 4xx and 5xx response an `application/problem+json` body with an `instance`.
 ///
-/// Must sit inside the request-id layers so the id is on the request, and outside every layer
-/// whose errors it should normalize (panic catching, timeout, body limit).
+/// Must sit inside the request-id and tracing layers, so the id is on the request and its log
+/// events carry the request span, and outside every layer whose errors it should normalize
+/// (panic catching, timeout, body limit).
 ///
 /// - A [`ProblemDetails`] returned by a handler gets its `instance`; its `detail` is replaced for
 ///   5xx statuses.
-/// - A response with no content type or `text/plain` (axum's 404, 405 and extractor rejections,
-///   and the timeout, body-limit and panic layers) becomes a problem for its status. For 4xx a
+/// - Any other 5xx response is replaced by the generic problem for its status, whatever its
+///   content type or body, so a server error can never carry internals.
+/// - A 4xx response with no content type or `text/plain` (axum's 404, 405 and extractor
+///   rejections, and the timeout and body-limit layers) becomes a problem for its status. A
 ///   short plain-text body is kept as `detail`, because axum's rejection texts describe the
-///   client's own input; for 5xx the detail is always fixed text.
-/// - Any other error response (a handler that deliberately returns JSON, for example) is left
+///   client's own input.
+/// - Any other 4xx response (a handler that deliberately returns JSON, for example) is left
 ///   untouched.
 ///
 /// 5xx responses are logged at ERROR with the request id; 4xx at DEBUG. Request data is never
@@ -47,6 +50,7 @@ pub async fn problem_responses(request: Request, next: Next) -> Response {
 
     let problem = match parts.extensions.remove::<ProblemDetails>() {
         Some(problem) => problem,
+        None if status.is_server_error() => ProblemDetails::new(status),
         None if is_framework_error(&parts.headers) => problem_for(status, body).await,
         None => return Response::from_parts(parts, body),
     };
@@ -78,13 +82,11 @@ fn is_framework_error(headers: &HeaderMap) -> bool {
 }
 
 async fn problem_for(status: StatusCode, body: Body) -> ProblemDetails {
-    let mut problem = ProblemDetails::new(status);
-    if status.is_client_error()
-        && let Some(text) = plain_text_body(body).await
-    {
-        problem = problem.with_detail(text);
+    let problem = ProblemDetails::new(status);
+    match plain_text_body(body).await {
+        Some(text) => problem.with_detail(text),
+        None => problem,
     }
-    problem
 }
 
 async fn plain_text_body(body: Body) -> Option<String> {
@@ -117,6 +119,15 @@ mod tests {
             .route(
                 "/text-5xx",
                 get(|| async { (StatusCode::BAD_GATEWAY, "upstream at 10.0.0.7 refused") }),
+            )
+            .route(
+                "/json-5xx",
+                get(|| async {
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({ "error": "postgres://u:pw@db" })),
+                    )
+                }),
             )
             .route(
                 "/long-4xx",
@@ -159,6 +170,16 @@ mod tests {
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert_eq!(content_type.as_deref(), Some("application/json"));
         assert_eq!(body, json!({ "error": "custom" }));
+    }
+
+    #[tokio::test]
+    async fn server_errors_with_any_content_type_become_the_generic_problem() {
+        let (status, content_type, body) = get_json("/json-5xx").await;
+
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(content_type.as_deref(), Some(PROBLEM_JSON));
+        assert_eq!(body["detail"], "An unexpected error occurred.");
+        assert!(!body.to_string().contains("postgres"));
     }
 
     #[tokio::test]
