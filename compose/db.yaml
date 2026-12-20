@@ -1,0 +1,26 @@
+# PostgreSQL for dev-local. Default profile, so `docker compose up` always starts it.
+# Credentials are development-only defaults and must never be reused in dev-cloud or production.
+services:
+  db:
+    # Major version follows the latest PostgreSQL major supported by Supabase (see ADR-0006).
+    image: postgres:17.12-bookworm
+    environment:
+      POSTGRES_USER: ${BJJ_DB_USER:-bjj_dev}
+      POSTGRES_PASSWORD: ${BJJ_DB_PASSWORD:-bjj_dev_password_not_a_secret}
+      POSTGRES_DB: ${BJJ_DB_NAME:-bjj}
+    ports:
+      # Loopback only: the database must not be reachable from other machines.
+      - "127.0.0.1:${BJJ_DB_PORT:-5432}:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      # TCP (-h 127.0.0.1) so the check fails while the image's init-time server, which listens on
+      # the unix socket only, is running. Variables are expanded inside the container.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+volumes:
+  db-data:
