@@ -34,7 +34,7 @@ Every endpoint added from M2 on needs one error contract and the same safety mid
 ## Consequences
 
 - A 500 produced by a panic has no CORS headers, because `CatchPanic` sits outside `Cors` in the fixed order. A browser client sees an opaque failure for that case only; timeouts and other errors do carry CORS headers.
-- Handlers that return their own non-problem JSON error bodies are not normalized. Review should reject that pattern; the middleware deliberately does not rewrite content it does not recognize.
+- Handlers that return their own non-problem JSON 4xx bodies are not normalized. Review should reject that pattern; the middleware deliberately does not rewrite 4xx content it does not recognize. A non-problem 5xx body is always replaced by the generic problem.
 - `x-request-id` is not yet a trace id; M1-04 attaches the request id to spans and decides trace-context propagation.
 - Axum's rejection texts, used as 4xx `detail`, can name Rust types (for example a `Path` parse failure). They describe the client's own input and carry no server internals, so they are kept for usefulness; switch to generic text per status if that proves undesirable.
 - The panic hook is global; tests that install it own a separate test binary.
