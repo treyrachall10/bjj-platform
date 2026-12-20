@@ -81,7 +81,7 @@ All settings are environment variables. Defaults apply where listed; a missing r
 | `BJJ_HTTP_BIND_ADDR` | listen address | `127.0.0.1:8080` | no |
 | `BJJ_HTTP_REQUEST_TIMEOUT_SECS` | request timeout, positive integer (used by M1-03) | `30` | no |
 | `BJJ_HTTP_MAX_BODY_BYTES` | request body limit, positive integer (used by M1-03) | `1048576` | no |
-| `BJJ_CORS_ALLOWED_ORIGINS` | comma-separated origins such as `http://localhost:3000`; empty allows none (used by M1-03) | empty | no |
+| `BJJ_CORS_ALLOWED_ORIGINS` | comma-separated origins such as `http://localhost:3000` (`http` or `https`, host, optional port; one trailing `/` and default ports are accepted and dropped; no credentials, path, query, fragment or wildcard; no non-canonical forms such as `127.1` or Unicode hosts, write punycode); stored lowercase in canonical form; empty allows none (used by M1-03) | empty | no |
 | `RUST_LOG` | `tracing` filter directives | `debug` in dev-local, `info` otherwise | no |
 
 Secret values are wrapped in `config::Secret`, whose `Debug` and `Display` print `<redacted>`.
