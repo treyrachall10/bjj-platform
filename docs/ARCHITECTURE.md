@@ -1001,6 +1001,7 @@ Create contracts crates, shared components, and infrastructure directories when 
 - Introduce infrastructure complexity only when justified.
 - Use measured performance and operational requirements to guide scaling decisions.
 - Avoid premature microservices, CQRS, event sourcing, and distributed transaction frameworks.
+- Reuse before custom code: Before implementing custom utility functionality, evaluate whether the standard library, an existing project dependency, or a well-maintained third-party library already solves the problem. Prefer established solutions when they reduce complexity and maintenance overhead. Avoid unnecessary dependencies and reinventing existing functionality. Reviewers must explicitly check for this.
 
 ## 20. Deferred Architectural Decisions
 

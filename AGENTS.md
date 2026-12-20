@@ -272,6 +272,8 @@ Rules:
 
 KISS, YAGNI, DRY, applicable SOLID. Maintainability and simplicity over speculative scale. Explicit module boundaries. Decisions from real requirements and measured bottlenecks.
 
+**Reuse before custom code (mandatory coding rule).** Before implementing custom utility functionality, evaluate whether the standard library, an existing project dependency, or a well-maintained third-party library already solves the problem. Prefer established solutions when they reduce complexity and maintenance overhead. Avoid unnecessary dependencies and reinventing existing functionality. Reviewers must explicitly check for this.
+
 ## Still open (not decided)
 
 Do not implement, assume, or invent these. Each is open in `docs/ARCHITECTURE.md` as well, or is a detail-level item inside an approved technology.
