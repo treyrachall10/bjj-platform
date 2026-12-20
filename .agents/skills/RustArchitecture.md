@@ -107,7 +107,7 @@ A service generic over a repository depends on the trait contract, even if the c
 
 Three environments: **dev-local**, **dev-cloud**, **production**. Environment-specific configuration without duplicating application code. API endpoints and external connections follow the selected environment. Development and production data and resources are isolated. Secrets stay out of source control.
 
-Cloud application secrets use Google Cloud Secret Manager (approved in `AGENTS.md`; provisioned when the first cloud environment is set up, not before). Configuration tooling is **not decided**. Do not invent a config framework. Do not scatter ad-hoc environment reads through business code.
+Cloud application secrets use Google Cloud Secret Manager (approved in `AGENTS.md`; provisioned when the first cloud environment is set up, not before). Configuration in M1 is plain environment variables with a typed config struct and committed non-secret per-environment files; secrets come from untracked local files or platform environment variables. Do not add a config crate or other config framework. Do not scatter ad-hoc environment reads through business code.
 
 ## Performance and Persistence Guidelines
 
@@ -120,7 +120,7 @@ Cloud application secrets use Google Cloud Secret Manager (approved in `AGENTS.m
 
 ## Validation
 
-Test categories are approved (unit, integration, API, architecture, end-to-end, load; `docs/ARCHITECTURE.md` section 16). Specific testing frameworks, coverage targets, fixtures, and execution policy are **not decided**. Until they are, keep domain tests independent of HTTP and databases; do not treat the following as a full test plan.
+Test categories are approved (unit, integration, API, architecture, end-to-end, load; `docs/ARCHITECTURE.md` section 16). The approved M1 test stack is `cargo test` with `#[tokio::test]`, `tower::ServiceExt::oneshot` for API tests, real PostgreSQL for database tests, hand-written fakes for ports (no mock framework), and `cargo_metadata` architecture tests. Coverage targets and the load-testing approach are **not decided**. Keep domain tests independent of HTTP and databases; do not treat the following as a full test plan.
 
 - Test domain invariants without infrastructure.
 - Test application workflows using focused fake implementations of infrastructure ports where useful.
