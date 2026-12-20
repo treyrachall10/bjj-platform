@@ -33,7 +33,7 @@ fn dev_local_refuses_to_export_telemetry_to_a_remote_host() {
         .env("BJJ_ENV", "dev-local")
         .env(
             "OTEL_EXPORTER_OTLP_ENDPOINT",
-            "https://collector.production.example.com",
+            "http://collector.production.example.com",
         )
         .output()
         .unwrap();

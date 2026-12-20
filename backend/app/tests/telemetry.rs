@@ -239,7 +239,7 @@ async fn an_unreachable_collector_neither_blocks_requests_nor_floods_the_logs() 
     }
     let elapsed = started.elapsed();
     assert!(
-        elapsed < Duration::from_secs(5),
+        elapsed < Duration::from_millis(4500),
         "50 requests took {elapsed:?}"
     );
 
@@ -268,4 +268,34 @@ async fn an_unreachable_collector_neither_blocks_requests_nor_floods_the_logs() 
         !output.iter().any(|line| line.contains("opentelemetry_sdk")),
         "raw SDK export errors leaked to the console:\n{output:#?}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shutdown_flush_to_a_collector_that_never_answers_is_bounded() {
+    // Accepts connections into the kernel backlog and never reads or replies, so every export
+    // hangs until its timeout.
+    let blackhole = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", blackhole.local_addr().unwrap());
+    let backend = start(&exporting_env(&endpoint, "1.0"));
+    assert!(
+        backend
+            .get("/api/v1/missing")
+            .await
+            .starts_with("HTTP/1.1 404")
+    );
+    // Let the batch processors start exporting, so the final flush has work to time out on.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let signalled = Instant::now();
+    backend.signal("TERM");
+    let (status, output) = backend.wait(Duration::from_secs(15));
+    let elapsed = signalled.elapsed();
+
+    assert!(status.success(), "{status:?}\n{output:#?}");
+    // The metrics reader alone waits 5 s when asked politely; the guard enforces one deadline.
+    assert!(
+        elapsed < Duration::from_millis(4500),
+        "shutdown took {elapsed:?}\n{output:#?}"
+    );
+    drop(blackhole);
 }

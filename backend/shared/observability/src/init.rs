@@ -1,7 +1,12 @@
 //! Process-wide telemetry setup: the `tracing` subscriber (console logs, trace export, log
 //! export) and the OpenTelemetry meter provider.
 
-use std::{io::IsTerminal, time::Duration};
+use std::{
+    io::IsTerminal,
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
 
 use opentelemetry::{KeyValue, global, trace::TracerProvider as _};
 use opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge;
@@ -36,8 +41,9 @@ const FALLBACK_FILTER: &str = "info";
 /// At most one warning per kind of telemetry-pipeline problem in this period.
 const EXPORT_FAILURE_WARNING_INTERVAL: Duration = Duration::from_secs(30);
 
-/// Time allowed for the final export of each signal at shutdown.
-const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+/// Overall time allowed for the final export of all signals at shutdown. Kept well under Cloud
+/// Run's default 10 second SIGTERM grace period.
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Targets whose events would feed the exporters back into themselves: the OTLP HTTP client's
 /// own logs must never become telemetry, or an unreachable Collector would generate traffic
@@ -59,8 +65,8 @@ pub enum InitError {
     SubscriberAlreadyInstalled(#[source] tracing_subscriber::util::TryInitError),
 }
 
-/// Keeps telemetry running. Dropping it flushes whatever is still queued (bounded by a
-/// timeout) and stops the exporters; hold it until the process is about to exit.
+/// Keeps telemetry running. Dropping it flushes whatever is still queued (all signals together
+/// within `SHUTDOWN_TIMEOUT`) and stops the exporters; hold it until the process is about to exit.
 #[must_use = "dropping the guard immediately stops telemetry export"]
 pub struct TelemetryGuard {
     tracer_provider: Option<SdkTracerProvider>,
@@ -74,16 +80,43 @@ impl Drop for TelemetryGuard {
         if exporting {
             tracing::info!("flushing telemetry");
         }
-        // Nothing is logged after the logger provider is shut down: the SDK would report it as
-        // a lifecycle error.
+        let (done_tx, done_rx) = mpsc::channel();
+        let mut pending = 0;
+        let mut shut_down = |shutdown: Box<dyn FnOnce() + Send>| {
+            let done_tx = done_tx.clone();
+            let spawned = thread::Builder::new()
+                .name("telemetry-shutdown".to_owned())
+                .spawn(move || {
+                    shutdown();
+                    let _ = done_tx.send(());
+                });
+            pending += usize::from(spawned.is_ok());
+        };
+        // The providers flush concurrently on their own threads and the guard waits for all of
+        // them under one deadline. The SDK cannot be relied on for this: the metrics reader
+        // ignores the timeout it is given and waits up to 5 seconds. A flush that misses the
+        // deadline is abandoned; the process is about to exit.
         if let Some(provider) = self.logger_provider.take() {
-            let _ = provider.shutdown_with_timeout(SHUTDOWN_TIMEOUT);
+            shut_down(Box::new(move || {
+                let _ = provider.shutdown_with_timeout(SHUTDOWN_TIMEOUT);
+            }));
         }
         if let Some(provider) = self.tracer_provider.take() {
-            let _ = provider.shutdown_with_timeout(SHUTDOWN_TIMEOUT);
+            shut_down(Box::new(move || {
+                let _ = provider.shutdown_with_timeout(SHUTDOWN_TIMEOUT);
+            }));
         }
         if let Some(provider) = self.meter_provider.take() {
-            let _ = provider.shutdown_with_timeout(SHUTDOWN_TIMEOUT);
+            shut_down(Box::new(move || {
+                let _ = provider.shutdown_with_timeout(SHUTDOWN_TIMEOUT);
+            }));
+        }
+        let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
+        for _ in 0..pending {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if done_rx.recv_timeout(remaining).is_err() {
+                break;
+            }
         }
     }
 }
@@ -110,6 +143,9 @@ pub fn init(config: &TelemetryConfig) -> Result<TelemetryGuard, InitError> {
         let tracer_provider = tracer_provider(export, config.sampling_ratio, &resource)?;
         layers.push(
             tracing_opentelemetry::layer()
+                .with_location(false)
+                .with_threads(false)
+                .with_tracked_inactivity(false)
                 .with_tracer(tracer_provider.tracer(crate::INSTRUMENTATION_SCOPE))
                 .with_filter(trace_filter())
                 .boxed(),

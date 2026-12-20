@@ -21,6 +21,8 @@ const ENDPOINT_KEY: &str = "OTEL_EXPORTER_OTLP_ENDPOINT";
 const PROTOCOL_KEY: &str = "OTEL_EXPORTER_OTLP_PROTOCOL";
 const DISABLED_KEY: &str = "OTEL_SDK_DISABLED";
 const ALLOW_NON_LOCAL_KEY: &str = "BJJ_TELEMETRY_ALLOW_NON_LOCAL_EXPORT";
+/// The collector service in `compose/observability.yaml`, resolvable from inside the Compose network.
+const COMPOSE_COLLECTOR_HOST: &str = "otel-collector";
 
 pub(super) fn load(
     reader: &mut Reader<'_>,
@@ -169,7 +171,7 @@ fn load_export(reader: &mut Reader<'_>, environment: Environment) -> Option<Otlp
     let Some((endpoint, host_is_local)) = parse_endpoint(&raw_endpoint) else {
         reader.fail(
             ENDPOINT_KEY,
-            "must be an http or https URL without credentials, query or fragment",
+            "must be an http URL without credentials, query or fragment (https endpoints are not supported yet)",
         );
         return None;
     };
@@ -190,11 +192,14 @@ fn load_export(reader: &mut Reader<'_>, environment: Environment) -> Option<Otlp
 }
 
 /// Returns the endpoint without a trailing slash and whether its host is local: loopback,
-/// `localhost`, `host.docker.internal`, or a single-label name (a Compose service such as
-/// `otel-collector`).
+/// `localhost`, or the `otel-collector` Compose service name.
+///
+/// Only `http` is accepted: the exporter is built without TLS support, so an `https` endpoint
+/// would fail at runtime with only a warning. Other single-label names are not treated as local
+/// because a DNS search domain could resolve them off the machine.
 fn parse_endpoint(raw: &str) -> Option<(String, bool)> {
     let url = Url::parse(raw).ok()?;
-    if !matches!(url.scheme(), "http" | "https")
+    if url.scheme() != "http"
         || !url.username().is_empty()
         || url.password().is_some()
         || url.query().is_some()
@@ -203,9 +208,7 @@ fn parse_endpoint(raw: &str) -> Option<(String, bool)> {
         return None;
     }
     let local = match url.host()? {
-        Host::Domain(domain) => {
-            domain == "localhost" || domain == "host.docker.internal" || !domain.contains('.')
-        }
+        Host::Domain(domain) => domain == "localhost" || domain == COMPOSE_COLLECTOR_HOST,
         Host::Ipv4(ip) => IpAddr::V4(ip).is_loopback(),
         Host::Ipv6(ip) => IpAddr::V6(ip).is_loopback(),
     };
@@ -234,8 +237,10 @@ mod tests {
         message
     }
 
-    const CLOUD_ENDPOINT: (&str, &str) =
-        ("OTEL_EXPORTER_OTLP_ENDPOINT", "https://otlp.example.net");
+    const CLOUD_ENDPOINT: (&str, &str) = (
+        "OTEL_EXPORTER_OTLP_ENDPOINT",
+        "http://collector.internal.example:4318",
+    );
 
     #[test]
     fn dev_local_defaults_to_pretty_logs_full_sampling_and_no_export() {
@@ -302,14 +307,13 @@ mod tests {
     }
 
     #[test]
-    fn dev_local_exports_to_loopback_and_compose_hosts() {
+    fn dev_local_exports_to_loopback_and_the_compose_collector() {
         for endpoint in [
             "http://127.0.0.1:4318",
             "http://localhost:4318/",
             "http://[::1]:4318",
             "http://127.1.2.3:4318",
             "http://otel-collector:4318",
-            "http://host.docker.internal:4318",
         ] {
             let telemetry = load(&[
                 ("BJJ_ENV", "dev-local"),
@@ -325,8 +329,9 @@ mod tests {
     #[test]
     fn dev_local_refuses_non_local_export_without_the_override() {
         for endpoint in [
-            "https://otlp-gateway.grafana.net/otlp",
             "http://collector.example.com:4318",
+            "http://collector:4318",
+            "http://host.docker.internal:4318",
             "http://10.0.0.5:4318",
             "http://203.0.113.9:4318",
         ] {
@@ -348,6 +353,20 @@ mod tests {
     }
 
     #[test]
+    fn https_endpoints_are_rejected_in_every_environment_even_with_the_override() {
+        for environment in ["dev-local", "dev-cloud", "production"] {
+            let vars = [
+                ("BJJ_ENV", environment),
+                ("OTEL_EXPORTER_OTLP_ENDPOINT", "https://otlp.example.net"),
+                ("BJJ_TELEMETRY_ALLOW_NON_LOCAL_EXPORT", "true"),
+            ];
+            let message = rejected(&vars, "OTEL_EXPORTER_OTLP_ENDPOINT");
+            assert!(message.contains("https"), "{message}");
+            assert!(!message.contains("otlp.example.net"), "{message}");
+        }
+    }
+
+    #[test]
     fn cloud_environments_need_an_endpoint_or_an_explicit_disable() {
         for environment in ["dev-cloud", "production"] {
             rejected(&[("BJJ_ENV", environment)], "OTEL_EXPORTER_OTLP_ENDPOINT");
@@ -359,7 +378,7 @@ mod tests {
             let exporting = load(&[("BJJ_ENV", environment), CLOUD_ENDPOINT]).unwrap();
             assert_eq!(
                 exporting.telemetry.otlp.unwrap().endpoint,
-                "https://otlp.example.net"
+                "http://collector.internal.example:4318"
             );
         }
     }
