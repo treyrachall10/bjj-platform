@@ -32,7 +32,7 @@
 ## Consequences
 
 - Developers get a local Grafana with `--profile observability`; the stack costs about 520 MiB of memory (measured idle) and is absent from default runs.
-- `up --wait` cannot report Loki, Tempo and the Collector as healthy; Grafana's datasource health and the `/ready` endpoints are the signals (documented in `observability/README.md`). Prometheus and Grafana have real healthchecks.
+- `up --wait` cannot report Loki, Tempo and the Collector as healthy; Grafana's datasource health is the signal (documented in `observability/README.md`). Prometheus and Grafana have real healthchecks.
 - Docker Compose must be told the profile to manage the stack: `docker compose down` alone leaves it running.
 - Metric names on the dashboard assume the backend sets the unit `s` on the two duration histograms and uses the attribute names from the M1 plan. M1-04 and M1-05 must keep those names, and should configure millisecond-to-second histogram bucket boundaries; the OpenTelemetry default boundaries make percentiles meaningless for durations in seconds.
 - Image upgrades are deliberate pull requests. Tempo 3 and the Collector were both changing configuration keys at pinning time (Tempo's compactor was replaced; several Collector components were renamed), so upgrades need a re-run of the README check.
