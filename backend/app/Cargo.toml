@@ -13,6 +13,7 @@ path = "src/main.rs"
 bjj-account.workspace = true
 bjj-class-footage.workspace = true
 bjj-gym.workspace = true
+bjj-observability.workspace = true
 bjj-http.workspace = true
 bjj-personal-roll.workspace = true
 
@@ -27,6 +28,8 @@ tracing-subscriber.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+opentelemetry-proto = { version = "0.33", default-features = false, features = ["gen-tonic-messages", "trace", "metrics", "logs"] }
+prost = "0.14"
 futures-util.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["io-util", "test-util"] }
