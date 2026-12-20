@@ -2,7 +2,7 @@
 # Credentials are development-only defaults and must never be reused in dev-cloud or production.
 services:
   db:
-    # Major version follows the latest PostgreSQL major supported by Supabase (see ADR-0002).
+    # Major version follows the latest PostgreSQL major supported by Supabase (see ADR-0006).
     image: postgres:17.12-bookworm
     environment:
       POSTGRES_USER: ${BJJ_DB_USER:-bjj_dev}
