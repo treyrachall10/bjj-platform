@@ -15,7 +15,8 @@
 //!   session-level `SET` would leak to the next user of the pool. `SET LOCAL` is acceptable only
 //!   inside a transaction.
 //! - Wrap statements in [`Database::observe`] so each one gets a child span and a duration
-//!   measurement. Operation names are fixed strings chosen by the developer (bounded
+//!   measurement. (`Database::ping` records the duration only: probes run outside any request
+//!   trace, so a span would be an orphan root.) Operation names are fixed strings chosen by the developer (bounded
 //!   cardinality); never put SQL text, parameters or row values in them.
 
 mod database;

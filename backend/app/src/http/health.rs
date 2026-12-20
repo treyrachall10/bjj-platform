@@ -9,7 +9,7 @@ use axum::{
 use bjj_http::ProblemDetails;
 use bjj_postgres::Database;
 use serde::Serialize;
-use tracing::error;
+use tracing::warn;
 
 pub fn router() -> Router {
     Router::new()
@@ -34,7 +34,9 @@ async fn ready(Extension(database): Extension<Database>) -> Response {
     match database.ping().await {
         Ok(()) => Json(HealthStatus { status: "ok" }).into_response(),
         Err(unavailable) => {
-            error!(
+            // WARN, because the central middleware already logs the 5xx at ERROR with the request
+            // id; this line only adds the failure category.
+            warn!(
                 reason = unavailable.reason(),
                 "readiness check failed: database unavailable"
             );

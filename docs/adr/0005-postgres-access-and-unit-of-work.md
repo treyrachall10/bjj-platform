@@ -61,7 +61,7 @@ Why a dependency: `dyn` ports need boxed futures, and without the macro every me
 
 ### Readiness (D10)
 
-`GET /api/v1/health/ready` returns `200 {"status":"ok"}` when `SELECT 1` succeeds within 2 seconds, otherwise `503` built with `bjj_http::ProblemDetails::new(StatusCode::SERVICE_UNAVAILABLE)` (`application/problem+json`, `type: about:blank`, fixed generic detail, `instance` = `urn:uuid:<request id>` added by the M1-03 middleware). `/live` has no dependencies and is unaffected. The database handle reaches the handler as an Axum `Extension` applied in `composition.rs`.
+`GET /api/v1/health/ready` returns `200 {"status":"ok"}` when `SELECT 1` succeeds within 2 seconds, otherwise `503` built with `bjj_http::ProblemDetails::new(StatusCode::SERVICE_UNAVAILABLE)` (`application/problem+json`, `type: about:blank`, fixed generic detail, `instance` = `urn:uuid:<request id>` added by the M1-03 middleware). `/live` has no dependencies and is unaffected. The database handle reaches the handler as an Axum `Extension` applied in `composition.rs`. A failed probe logs one ERROR (the central middleware's 5xx line, carrying the request id) plus a WARN from the handler with the fixed failure `reason`. `Database::ping` records its duration but creates no span, and so does the startup probe: health endpoints are excluded from request tracing (M1-04), so a span would be an orphan single-span trace for every probe.
 
 ### Telemetry
 
@@ -70,9 +70,9 @@ Why a dependency: `dyn` ports need boxed futures, and without the macro every me
 | Pool utilization | `db.client.connection.count` and `db.client.connection.max` (observable up-down counters read from the pool) | `db.client.connection.pool.name`, `db.client.connection.state` (`idle`, `used`) |
 | Query duration | `db.client.operation.duration` (histogram, seconds) | `db.system.name`, `db.operation.name`, `error.type` on failure |
 | Transaction failures | `bjj.db.transaction.failures` (counter) | `reason`: `begin`, `commit`, `rollback`, `rollback_only` |
-| Traces | child span `db.operation` per call | `db.system.name`, `db.operation.name`, `otel.name`, `otel.kind` |
+| Traces | child span `db.operation` per `Database::observe` call (not for `ping`) | `db.system.name`, `db.operation.name`, `otel.name`, `otel.kind` |
 
-Ordinary error returns that drop the owner (validation, not found) are not failures and are not counted. No SQL text, parameters or row values appear in any attribute. Instruments use a `Meter` passed to `Database::connect_lazy`; production passes `opentelemetry::global::meter`, so M1-04's SDK setup needs no change here, and tests pass a local in-memory provider.
+Ordinary error returns that drop the owner (validation, not found) are not failures and are not counted. No SQL text, parameters or row values appear in any attribute. Acceptance criterion 5 (a database span as a child of a request span) is demonstrated by `app/tests/database_telemetry.rs`, which calls `observe` from a handler under a request span; M1-04's tracing middleware supplies the real request span. Instruments use a `Meter` passed to `Database::connect_lazy`; production passes `opentelemetry::global::meter`, so M1-04's SDK setup needs no change here, and tests pass a local in-memory provider.
 
 ### Tests
 
@@ -97,3 +97,7 @@ Database tests run against the Compose PostgreSQL and read `BJJ_DATABASE_URL`; w
 - Every test fixture that builds an `AppConfig` must now supply `BJJ_DATABASE_URL`.
 - `AppConfig`'s `Debug` output redacts the database URL; `config::tests` asserts this against `AppConfig` itself (the follow-up recorded in ADR-0002).
 - Open items that stay open: pool tuning including `statement_timeout`, retries and circuit breakers, savepoints, the path-based infrastructure check (M1-10), whether `UowError` should grow retryable classes (serialization failure, deadlock) when a use case needs them, and a `secrecy`-based `Secret`.
+- Hand-offs to later slices:
+  - **M1-12 (hand-off to M2):** set `statement_timeout` and `idle_in_transaction_session_timeout` before the first business query lands. A cancelled slow statement keeps its pooled connection busy until it ends, so many of them could exhaust the 5-connection pool and make `/ready` flap. The mechanism is `PgConnectOptions::options`; the values are a policy decision.
+  - **M1-09:** the default `sslmode=prefer` falls back to plaintext, so dev-cloud and production configuration must require `sslmode=require` or stricter (in the URL, or validated in config). `CONFIGURATION.md` must document `BJJ_DATABASE_MAX_CONNECTIONS` (default 5) next to `BJJ_DATABASE_URL`.
+  - **M1-10:** CI must set `BJJ_DATABASE_URL` and enforce it (`REQUIRE_DB_TESTS=1`), because database tests skip with a note when it is unset.

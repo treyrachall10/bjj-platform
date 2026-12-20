@@ -110,9 +110,11 @@ impl Database {
         self.instruments.observe(operation, future).await
     }
 
-    /// Readiness check: `SELECT 1` bounded by a short timeout.
+    /// Readiness check: `SELECT 1` bounded by a short timeout. Its duration is recorded as a
+    /// metric but it creates no span: probes run outside any request trace, so a span would be an
+    /// orphan single-span trace per probe.
     pub async fn ping(&self) -> Result<(), DatabaseUnavailable> {
-        let ping = self.observe("ping", async {
+        let ping = self.instruments.timed("ping", async {
             tokio::time::timeout(PING_TIMEOUT, sqlx::query("SELECT 1").execute(&self.pool))
                 .await
                 .map_err(|_| DatabaseUnavailable::new("timeout"))?

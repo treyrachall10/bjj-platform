@@ -111,8 +111,18 @@ impl Instruments {
             db.system.name = DB_SYSTEM,
             db.operation.name = name,
         );
+        self.timed(name, operation.instrument(span)).await
+    }
+
+    /// Records the duration of `operation` without creating a span. For work that has no request
+    /// to be a child of, such as readiness probes, where a span would be an orphan root trace.
+    pub(crate) async fn timed<T, E>(
+        &self,
+        name: &'static str,
+        operation: impl Future<Output = Result<T, E>>,
+    ) -> Result<T, E> {
         let started = Instant::now();
-        let result = operation.instrument(span).await;
+        let result = operation.await;
 
         let mut attributes = vec![
             KeyValue::new("db.system.name", DB_SYSTEM),

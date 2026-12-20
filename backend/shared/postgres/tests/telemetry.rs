@@ -315,7 +315,13 @@ async fn database_call_is_a_child_span_without_values() {
     let request = tracing::info_span!("request");
     {
         use tracing::Instrument;
-        f.database.ping().instrument(request).await.unwrap();
+        f.database
+            .observe("probe", async {
+                sqlx::query("SELECT 1").execute(f.database.pool()).await
+            })
+            .instrument(request)
+            .await
+            .unwrap();
     }
 
     let captured = capture.0.lock().unwrap();
@@ -335,7 +341,28 @@ async fn database_call_is_a_child_span_without_values() {
             "otel.name"
         ]
     );
-    assert_eq!(db.fields["db.operation.name"], "ping");
+    assert_eq!(db.fields["db.operation.name"], "probe");
+}
+
+#[tokio::test]
+async fn ping_records_a_duration_but_creates_no_span() {
+    let f = fixture!(1);
+    let (capture, _guard) = capture();
+
+    f.database.ping().await.unwrap();
+
+    assert!(
+        capture.0.lock().unwrap().spans.is_empty(),
+        "ping must not create a span"
+    );
+    assert!(
+        f.telemetry
+            .value(
+                "db.client.operation.duration",
+                &[("db.operation.name", "ping")]
+            )
+            .is_some()
+    );
 }
 
 #[tokio::test]
