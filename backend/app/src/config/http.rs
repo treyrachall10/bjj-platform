@@ -8,8 +8,8 @@ use url::{Host, Url};
 
 use super::Reader;
 
-/// HTTP server settings. Middleware (M1-03) consumes the limits and CORS origins; this slice
-/// only parses and validates them.
+/// HTTP server settings, consumed by the middleware stack in `http::layers` and by the bounded
+/// shutdown drain in `server`.
 #[derive(Debug)]
 pub struct HttpConfig {
     pub bind_addr: SocketAddr,

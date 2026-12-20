@@ -61,7 +61,7 @@ Why a dependency: `dyn` ports need boxed futures, and without the macro every me
 
 ### Readiness (D10)
 
-`GET /api/v1/health/ready` returns `200 {"status":"ok"}` when `SELECT 1` succeeds within 2 seconds, otherwise `503` with `application/problem+json` (`type: about:blank`) and a generic detail. `/live` has no dependencies and is unaffected. The database handle reaches the handler as an Axum `Extension` applied in `composition.rs`.
+`GET /api/v1/health/ready` returns `200 {"status":"ok"}` when `SELECT 1` succeeds within 2 seconds, otherwise `503` built with `bjj_http::ProblemDetails::new(StatusCode::SERVICE_UNAVAILABLE)` (`application/problem+json`, `type: about:blank`, fixed generic detail, `instance` = `urn:uuid:<request id>` added by the M1-03 middleware). `/live` has no dependencies and is unaffected. The database handle reaches the handler as an Axum `Extension` applied in `composition.rs`.
 
 ### Telemetry
 
@@ -97,4 +97,3 @@ Database tests run against the Compose PostgreSQL and read `BJJ_DATABASE_URL`; w
 - Every test fixture that builds an `AppConfig` must now supply `BJJ_DATABASE_URL`.
 - `AppConfig`'s `Debug` output redacts the database URL; `config::tests` asserts this against `AppConfig` itself (the follow-up recorded in ADR-0002).
 - Open items that stay open: pool tuning including `statement_timeout`, retries and circuit breakers, savepoints, the path-based infrastructure check (M1-10), whether `UowError` should grow retryable classes (serialization failure, deadlock) when a use case needs them, and a `secrecy`-based `Secret`.
-- The readiness 503 body is built locally in `http/health.rs` because `bjj-http::ProblemDetails` (M1-03) is not merged yet; it moves to `ProblemDetails::new(StatusCode::SERVICE_UNAVAILABLE)` once it is.

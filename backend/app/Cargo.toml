@@ -13,23 +13,26 @@ path = "src/main.rs"
 bjj-account.workspace = true
 bjj-class-footage.workspace = true
 bjj-gym.workspace = true
+bjj-http.workspace = true
 bjj-personal-roll.workspace = true
 bjj-postgres.workspace = true
 
 axum.workspace = true
 opentelemetry.workspace = true
 serde.workspace = true
-serde_json.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
+tower.workspace = true
+tower-http.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 url.workspace = true
 
 [dev-dependencies]
-bjj-uow.workspace = true
-tokio = { workspace = true, features = ["io-util", "sync", "time"] }
-tower.workspace = true
+futures-util.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["io-util", "test-util"] }
+uuid.workspace = true
 
 [lints]
 workspace = true

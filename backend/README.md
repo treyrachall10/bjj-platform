@@ -1,6 +1,6 @@
 # Backend
 
-Rust modular monolith (Axum, Tokio). Architecture rules are in [`AGENTS.md`](../AGENTS.md) and [`docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md); the decisions behind this skeleton are in [ADR-0002](../docs/adr/0002-backend-workspace-and-composition-root.md).
+Rust modular monolith (Axum, Tokio). Architecture rules are in [`AGENTS.md`](../AGENTS.md) and [`docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md); the decisions behind this skeleton are in [ADR-0002](../docs/adr/0002-backend-workspace-and-composition-root.md) and, for errors and middleware, [ADR-0003](../docs/adr/0003-problem-details-and-middleware-stack.md).
 
 ## Run
 
@@ -12,7 +12,7 @@ curl http://127.0.0.1:8080/api/v1/health/live   # {"status":"ok"}
 curl http://127.0.0.1:8080/api/v1/health/ready  # {"status":"ok"} with the database up, 503 without
 ```
 
-The process stops gracefully on SIGTERM or SIGINT: it stops accepting connections, drains in-flight requests, logs `shutdown complete` and exits 0. Invalid configuration exits 1 with a message that names every problem and never prints values.
+The process stops gracefully on SIGTERM or SIGINT: it stops accepting connections, drains in-flight requests (for at most `BJJ_HTTP_REQUEST_TIMEOUT_SECS`), logs `shutdown complete` and exits 0. Invalid configuration exits 1 with a message that names every problem and never prints values.
 
 ## Validate
 
@@ -34,6 +34,7 @@ backend/
   app/                       package bjj-backend: composition root and binary
   modules/<module>/          bjj-account, bjj-gym, bjj-class-footage, bjj-personal-roll
   shared/<crate>/            shared technical crates; created by the slice that needs each
+    http/                    bjj-http: Problem Details, request id, error-normalizing middleware
     uow/                     bjj-uow: database-independent Unit of Work (no SQLx)
     postgres/                bjj-postgres: pool, readiness ping, SQLx Unit of Work, database telemetry
 ```
@@ -48,7 +49,7 @@ app/src/
   lib.rs             modules below; lets integration tests use the app
   config/{mod,http,database,secret}.rs   one section file per concern (telemetry arrives with its slice)
   composition.rs     constructs shared resources, services and state, returns the router
-  http/{mod,layers,health,v1}.rs
+  http/{mod,layers,errors,health,v1}.rs
   server.rs          bind, serve, graceful shutdown
   logging.rs         startup logging, replaced by the observability init
 ```
@@ -64,16 +65,29 @@ Shared resources are built in `composition.rs`, not in `http/`. `compose` builds
 
 ### Middleware order, outermost first
 
-1. `SetRequestId` / `PropagateRequestId`
+1. request id (`x-request-id`: client value discarded, UUID v4 set, echoed on the response)
 2. `Trace`
 3. `HttpMetrics`
-4. `CatchPanic`
-5. `Cors`
-6. `Timeout`
-7. `BodyLimit`
-8. reserved: JWT authentication (health endpoints stay exempt)
+4. `problem_responses`
+5. `CatchPanic`
+6. `Cors`
+7. `Timeout`
+8. `BodyLimit`
+9. reserved: JWT authentication (health endpoints stay exempt)
 
-Metrics sit outside panic catching and timeouts so 500 and timeout responses are counted.
+Metrics sit outside panic catching and timeouts so 500 and timeout responses are counted. `problem_responses` sits inside `Trace` so its log events carry the request span and trace id, and directly outside `CatchPanic` so it normalizes the errors of every layer below it. Only M1-04 (`Trace`, `HttpMetrics`) and M2 (JWT) add layers, at their position in `http/layers.rs::stack()`.
+
+## Errors
+
+Every 4xx and 5xx response is `application/problem+json` with `type` (`about:blank`), `title`, `status`, `detail` and `instance` (`urn:uuid:<x-request-id>`), including unmatched routes (404), wrong methods (405), extractor rejections (400, 415, 422), oversized bodies (413), timeouts (504) and handler panics (500). Any 5xx response is replaced by the generic problem for its status, whatever its content type, so `detail` is always fixed text; request data, headers and bodies are not logged.
+
+A module maps its typed error to a problem in its presentation layer and never builds status codes elsewhere:
+
+```rust
+ProblemDetails::new(StatusCode::CONFLICT).with_detail("A gym with this name already exists.")
+```
+
+Return it (or a type whose `IntoResponse` produces it) from the handler; the middleware adds `instance`. Return errors as problems, not as ad-hoc JSON: a non-problem 4xx JSON body is passed through unchanged (5xx bodies never are).
 
 ## Configuration
 
@@ -83,9 +97,9 @@ All settings are environment variables. Defaults apply where listed; a missing r
 | --- | --- | --- | --- |
 | `BJJ_ENV` | `dev-local`, `dev-cloud` or `production` | required | no |
 | `BJJ_HTTP_BIND_ADDR` | listen address | `127.0.0.1:8080` | no |
-| `BJJ_HTTP_REQUEST_TIMEOUT_SECS` | request timeout, positive integer (used by M1-03) | `30` | no |
-| `BJJ_HTTP_MAX_BODY_BYTES` | request body limit, positive integer (used by M1-03) | `1048576` | no |
-| `BJJ_CORS_ALLOWED_ORIGINS` | comma-separated origins such as `http://localhost:3000` (`http` or `https`, host, optional port; one trailing `/` and default ports are accepted and dropped; no credentials, path, query, fragment or wildcard; no non-canonical forms such as `127.1` or Unicode hosts, write punycode); stored lowercase in canonical form; empty allows none (used by M1-03) | empty | no |
+| `BJJ_HTTP_REQUEST_TIMEOUT_SECS` | request timeout in seconds, positive integer; answered with 504; also bounds the shutdown drain | `30` | no |
+| `BJJ_HTTP_MAX_BODY_BYTES` | request body limit in bytes, positive integer; answered with 413 | `1048576` | no |
+| `BJJ_CORS_ALLOWED_ORIGINS` | comma-separated origins such as `http://localhost:3000` (`http` or `https`, host, optional port; one trailing `/` and default ports are accepted and dropped; no credentials, path, query, fragment or wildcard; no non-canonical forms such as `127.1` or Unicode hosts, write punycode); stored lowercase in canonical form; empty allows none | empty | no |
 | `BJJ_DATABASE_URL` | PostgreSQL URL; with the Compose database: `postgres://bjj_dev:bjj_dev_password_not_a_secret@127.0.0.1:5432/bjj`. Validated at startup; errors name the variable and never print the URL | required | **yes** |
 | `BJJ_DATABASE_MAX_CONNECTIONS` | pool size, positive integer (pool tuning is deferred) | `5` | no |
 | `RUST_LOG` | `tracing` filter directives | `debug` in dev-local, `info` otherwise | no |
@@ -96,7 +110,7 @@ Secret values are wrapped in `config::Secret`, whose `Debug` and `Display` print
 
 `GET /api/v1/health/live` returns `200` with `{"status":"ok"}`. It checks no dependencies and needs no authentication.
 
-`GET /api/v1/health/ready` returns `200` with `{"status":"ok"}` when PostgreSQL answers `SELECT 1` within 2 seconds, otherwise `503` with `application/problem+json` and no connection details; the cause is logged as a fixed category (`pool_timeout`, `io`, `timeout`, ...). The backend starts and `/live` stays `200` while the database is down.
+`GET /api/v1/health/ready` returns `200` with `{"status":"ok"}` when PostgreSQL answers `SELECT 1` within 2 seconds, otherwise `503` with `application/problem+json` (generic detail, `instance` from the request id) and no connection details; the cause is logged as a fixed category (`pool_timeout`, `io`, `timeout`, ...). The backend starts and `/live` stays `200` while the database is down.
 
 ## Database and transactions
 

@@ -2,10 +2,11 @@
 
 use axum::{
     Extension, Json, Router,
-    http::{StatusCode, header},
+    http::StatusCode,
     response::{IntoResponse, Response},
     routing::get,
 };
+use bjj_http::ProblemDetails;
 use bjj_postgres::Database;
 use serde::Serialize;
 use tracing::error;
@@ -37,24 +38,9 @@ async fn ready(Extension(database): Extension<Database>) -> Response {
                 reason = unavailable.reason(),
                 "readiness check failed: database unavailable"
             );
-            service_unavailable()
+            ProblemDetails::new(StatusCode::SERVICE_UNAVAILABLE).into_response()
         }
     }
-}
-
-fn service_unavailable() -> Response {
-    let problem = serde_json::json!({
-        "type": "about:blank",
-        "title": "Service Unavailable",
-        "status": 503,
-        "detail": "The service is not ready to handle requests.",
-    });
-    (
-        StatusCode::SERVICE_UNAVAILABLE,
-        [(header::CONTENT_TYPE, "application/problem+json")],
-        problem.to_string(),
-    )
-        .into_response()
 }
 
 #[cfg(test)]
@@ -145,9 +131,17 @@ mod tests {
             response.headers()[header::CONTENT_TYPE],
             "application/problem+json"
         );
+        let request_id = response.headers()["x-request-id"].clone();
         let body = json_body(response).await;
         assert_eq!(body["status"], 503);
         assert_eq!(body["type"], "about:blank");
+        let instance = body["instance"].as_str().unwrap();
+        assert!(instance.starts_with("urn:uuid:"), "{instance}");
+        assert_eq!(
+            instance.strip_prefix("urn:uuid:"),
+            request_id.to_str().ok(),
+            "instance is the request id"
+        );
         let text = body.to_string();
         for leak in [
             "leaky",
