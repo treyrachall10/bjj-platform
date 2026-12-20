@@ -1,4 +1,4 @@
-import type { AppEnv } from "@/config/env";
+import type { AppEnv } from "@/shared/utils/env";
 
 const ENV_STYLES: Record<AppEnv, string> = {
   "dev-local": "bg-sky-100 text-sky-900 ring-sky-300",

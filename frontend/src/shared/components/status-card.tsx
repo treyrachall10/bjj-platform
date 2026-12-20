@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { ProblemDetails } from "@/lib/api-client";
+import type { ProblemDetails } from "@/shared/api/api-client";
 
 export type CheckState = { kind: "checking" } | { kind: "ok" } | { kind: "error"; problem: ProblemDetails };
 

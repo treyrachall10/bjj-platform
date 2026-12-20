@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { getHealthLive } from "@/lib/api-client";
-import { StatusCard, type CheckState } from "./status-card";
+import { getHealthLive } from "@/shared/api/api-client";
+import { StatusCard, type CheckState } from "@/shared/components/status-card";
 
 export function BrowserHealthCheck({ apiBaseUrl }: { apiBaseUrl: string }) {
   const [state, setState] = useState<CheckState>({ kind: "checking" });

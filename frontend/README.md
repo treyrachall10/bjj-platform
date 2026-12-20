@@ -1,6 +1,18 @@
 # Frontend
 
-Next.js (App Router), TypeScript, and Tailwind CSS. This is the M1 foundation: one page that shows the active environment, the API base URL, and whether the backend answers `GET /api/v1/health/live` from both the Next.js server and the browser. State management, UI libraries, authentication, and telemetry are deliberately not included. See [ADR-0008](../docs/adr/0008-frontend-foundation.md).
+Next.js (App Router), TypeScript, and Tailwind CSS. This is the M1 foundation: one page that shows the active environment, the API base URL, and whether the backend answers `GET /api/v1/health/live` from both the Next.js server and the browser. A state management library, UI component libraries, a design system, authentication, and telemetry are deliberately not included (still open). See [ADR-0008](../docs/adr/0008-frontend-foundation.md).
+
+## Code layout
+
+Follows the approved frontend architecture in `AGENTS.md` and `docs/ARCHITECTURE.md` section 10.1 (feature-based under the App Router; directories are created only when needed).
+
+| Path | Contents |
+| --- | --- |
+| `src/app/page.tsx` | Root page, the smart component: reads the config, does the server-side check, passes props down |
+| `src/app/_containers/` | Smart container private to the root page: `browser-health-check.tsx` (runs in the browser on purpose, to exercise CORS) |
+| `src/shared/components/` | Reusable presentational components (`status-card`, `env-badge`) |
+| `src/shared/api/` | API client (`getHealthLive`, problem+json handling) |
+| `src/shared/utils/` | Environment validation (`env.ts`, also used by `next.config.ts`) |
 
 ## Prerequisites
 

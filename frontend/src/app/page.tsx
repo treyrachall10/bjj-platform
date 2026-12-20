@@ -1,8 +1,8 @@
-import { BrowserHealthCheck } from "@/components/browser-health-check";
-import { EnvBadge } from "@/components/env-badge";
-import { StatusCard } from "@/components/status-card";
-import { config } from "@/config/env";
-import { getHealthLive } from "@/lib/api-client";
+import { BrowserHealthCheck } from "@/app/_containers/browser-health-check";
+import { EnvBadge } from "@/shared/components/env-badge";
+import { StatusCard } from "@/shared/components/status-card";
+import { config } from "@/shared/utils/env";
+import { getHealthLive } from "@/shared/api/api-client";
 
 // The server-side check must run per request, not at build time.
 export const dynamic = "force-dynamic";
