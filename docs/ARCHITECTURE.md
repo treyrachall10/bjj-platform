@@ -369,7 +369,7 @@ Use SQLx migrations to manage database structure changes.
 - Migrations must be validated before production deployment.
 - Avoid destructive changes without explicit review.
 
-The exact migration directory organization and execution mechanism will be established during backend scaffolding.
+Project Foundation (M1) creates no migrations and no schemas. The exact migration directory organization and execution mechanism will be proposed by the plan for the first milestone that creates a table (M2) and recorded when approved.
 
 ### 7.4 Unit of Work
 
@@ -440,6 +440,8 @@ Use OpenAPI and Swagger UI to document:
 - Standardized error responses.
 
 Generate documentation from Rust API definitions where practical.
+
+OpenAPI and Swagger UI are not part of Project Foundation (M1). The milestone that implements them is not yet assigned.
 
 API documentation must remain synchronized with implementation.
 
@@ -532,7 +534,9 @@ The frontend must support desktop and mobile browsers.
 
 Initially host the frontend through Vercel.
 
-Detailed component organization, server-state management, client-state management, routing conventions, and design system decisions remain deferred until frontend scaffolding.
+Project Foundation (M1) scaffolds the frontend with TypeScript, the Next.js App Router, Tailwind CSS, and npm (Node LTS pinned), with a minimal page and no UI or state libraries.
+
+Detailed component organization, server-state management, client-state management, routing conventions, and design system decisions remain deferred; the M1 scaffold does not decide them.
 
 ## 11. Video Storage and Delivery
 
@@ -649,7 +653,7 @@ Detailed job lifecycle, resource allocation, retry policies, concurrency, and pr
 
 The application must remain portable between cloud providers where practical.
 
-- Package backend and worker applications as standard Docker containers.
+- Package backend and worker applications as standard Docker containers. The backend Dockerfile is not part of M1; it lands in the first deployment-related milestone (not yet assigned).
 - Avoid provider-specific application runtimes.
 - Use PostgreSQL and standard database tooling.
 - Isolate cloud integrations behind infrastructure traits.
@@ -701,7 +705,7 @@ Maintain three environments.
 
 Run application components locally using Docker Compose and local development tooling.
 
-Use local alternatives or emulators for managed cloud infrastructure where necessary.
+Use local alternatives or emulators for managed cloud infrastructure where necessary. Project Foundation (M1) provides a root `compose.yaml` that includes `compose/db.yaml` (PostgreSQL, default profile); the backend and frontend run on the host. M1 includes no message broker emulator and no Auth0 emulator.
 
 Support an appropriate local authentication solution compatible with the application's authentication boundary.
 
@@ -821,7 +825,7 @@ For example, obtain queue backlog measurements directly from Pub/Sub rather than
 
 Maintain logical isolation between development and production telemetry.
 
-Provide an optional local Grafana, Loki, Prometheus, Tempo, and OpenTelemetry Collector stack through Docker Compose.
+Provide an optional local Grafana, Loki, Prometheus, Tempo, and OpenTelemetry Collector stack through Docker Compose, as an optional observability profile (`compose/observability.yaml`) delivered in M1.
 
 Never log credentials, JWTs, secrets, or sensitive personal information.
 
@@ -848,11 +852,17 @@ Test coverage must prioritize critical business workflows, security boundaries, 
 
 Feature development must include appropriate automated tests.
 
-Specific testing libraries, coverage targets, fixtures, and execution policies will be documented in `docs/TESTING.md`.
+`docs/TESTING.md` documents the approved Project Foundation (M1) testing foundation:
+
+- Backend: `cargo test` with `#[tokio::test]`; API tests using `tower::ServiceExt::oneshot`; real PostgreSQL (Compose locally, service container in CI) for database tests; hand-written fakes for infrastructure ports; architecture tests using `cargo_metadata`.
+- Frontend: Vitest with Testing Library; Playwright for browser automation and smoke end-to-end tests.
+- No coverage thresholds yet.
+
+Coverage targets and the load-testing approach remain open.
 
 ## 17. CI/CD and Engineering Workflow
 
-Use GitHub Actions for automated integration and deployment workflows.
+Use GitHub Actions for automated integration and deployment workflows. Project Foundation (M1) delivers continuous integration only; deployment (CD) pipelines, container registry, and cloud authentication are not part of M1 and their milestone is not yet assigned.
 
 ```mermaid
 flowchart TD
@@ -893,7 +903,7 @@ Production deployment requires approval.
 
 Detailed pipeline configuration, deployment authentication, artifact management, and rollback procedures will be established during implementation.
 
-## 18. Proposed Repository Structure
+## 18. Repository Structure
 
 ```text
 bjj-platform/
@@ -927,7 +937,7 @@ bjj-platform/
 └── compose.yaml
 ```
 
-This structure represents the intended organization rather than a requirement to create every directory immediately.
+This structure represents the intended organization rather than a requirement to create every directory immediately. Project Foundation (M1) adopts it under `backend/` and creates the four business module crates as minimal crates; no contracts crates are created yet. `workers/`, `infrastructure/`, and other directories are created when needed.
 
 Create contracts crates, shared components, and infrastructure directories when they become necessary.
 
@@ -951,11 +961,13 @@ The following decisions will be resolved during scaffolding or relevant feature 
 - Detailed frontend authentication and API request flows.
 - Local authentication and managed-service emulation.
 - Infrastructure as Code tooling.
-- Database migration directory organization.
-- Specific testing frameworks and coverage policies.
+- Database migration directory organization (proposed by the first milestone that creates a table; M1 has no migrations).
+- Test coverage targets and the load-testing approach (the M1 test stack is approved; see section 16).
 - Exact API rate-limiting mechanism.
 - Database connection pooling configuration.
 - Pagination conventions.
+- Problem Details type catalog (M1 uses `type: about:blank` until one is decided).
+- Any configuration crate, secrets-loading tooling, or wiring of the cloud secrets provider beyond M1's plain environment variables, committed non-secret per-environment files, and untracked local or platform-provided secrets.
 - Application caching and invalidation.
 - Detailed permission models.
 - Message contracts and transactional outbox implementation.
@@ -967,7 +979,7 @@ The following decisions will be resolved during scaffolding or relevant feature 
 - Video format and quality requirements.
 - Specific SLO thresholds.
 - Telemetry retention policies.
-- Detailed CI/CD deployment configuration.
+- Detailed CD deployment configuration, container registry, and the backend Dockerfile milestone (CI scope is approved for M1; see section 17).
 
 Deferred decisions must not block development of unrelated capabilities.
 

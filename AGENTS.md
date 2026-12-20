@@ -37,36 +37,42 @@ Approved by the user via `docs/ARCHITECTURE.md` (sections 3, 10, 11, 12, 13, 15,
 | Object storage | Cloudflare R2 |
 | CDN | Cloudflare CDN (one CDN initially). The CDN is the delivery target; CDN integration is added later, and R2 presigned URLs are acceptable for private delivery until then |
 | Secrets management (cloud) | Google Cloud Secret Manager |
-| Frontend | Next.js (React), TypeScript, Tailwind CSS |
+| Frontend | Next.js (React) with the App Router, TypeScript, Tailwind CSS, npm |
 | Frontend hosting | Vercel |
 | API documentation | OpenAPI with Swagger UI |
 | Observability | OpenTelemetry, `tracing` ecosystem, OpenTelemetry Collector, Grafana Cloud (cloud environments) |
-| Local infrastructure | Docker Compose |
-| Source control and CI/CD | Git and GitHub, GitHub Actions |
-| Test categories | Unit, integration, API, architecture, end-to-end, and load tests (ARCHITECTURE.md section 16); frameworks not chosen |
+| Local infrastructure | Docker Compose (root `compose.yaml` including `compose/db.yaml`, plus an optional observability profile) |
+| Source control and CI/CD | Git and GitHub, GitHub Actions (CI first; deployment pipelines later) |
+| Testing | Test categories per ARCHITECTURE.md section 16. Backend: `cargo test` with `#[tokio::test]`, API tests via `tower::ServiceExt::oneshot`, real PostgreSQL for database tests, hand-written fakes for ports, architecture tests via `cargo_metadata`. Frontend: Vitest with Testing Library, Playwright |
 
 ## Implementation timing
 
-Approved technologies are adopted when the milestone that needs them is planned, not up front. Milestones are from `docs/PRD.md` section 11 (M1 Project Foundation, M2 Account Management, M3 Gym Management, M4 Class Footage Management, M5 Personal Footage Extraction, M6 Personal Footage Management, M7 MVP Release). Neither the PRD nor `docs/ARCHITECTURE.md` assigns most technologies to milestones; anything not derivable from them is marked "milestone not yet assigned". Do not assign it yourself.
+Approved technologies are adopted when the milestone that needs them is planned, not up front. Milestones are from `docs/PRD.md` section 11 (M1 Project Foundation, M2 Account Management, M3 Gym Management, M4 Class Footage Management, M5 Personal Footage Extraction, M6 Personal Footage Management, M7 MVP Release). M1 assignments below come from the approved M1 plan (`/cursor/stores/self/plans/m1-project-foundation.plan.md`, section 9, decisions D1 to D16); M2 and later come from PRD wording. Anything neither source assigns is marked "milestone not yet assigned". Do not assign it yourself.
 
 | Implementation or provisioning | Lands | Basis |
 | --- | --- | --- |
-| Cargo workspace, Axum backend skeleton, composition root, central middleware, baseline observability instrumentation, database access and UoW baseline | M1 | PRD M1 "application scaffolding"; observability baseline is built during initial backend scaffolding |
-| Local development environment (local PostgreSQL, local run of components) | M1 | PRD M1 "development environments" |
-| Frontend scaffolding with Next.js, TypeScript, Tailwind CSS and the three environment configurations | M1 | PRD M1 "application scaffolding"; frontend state and component architecture stay open |
-| Migration layout and execution mechanism for SQLx Migrate | Decided during backend scaffolding (M1); each module's migrations arrive with the milestone that creates its schema | ARCHITECTURE.md section 7.3 |
+| Cargo workspace under `backend/` (layout per `docs/ARCHITECTURE.md` section 18), minimal crates for the four business modules (no contracts crates yet), composition root, `/api/v1`, health endpoints, RFC 9457 errors, central middleware | M1 | PRD M1 "application scaffolding"; D8, D10, D11 |
+| Baseline observability instrumentation (OTLP over HTTP, standard `OTEL_*` variables) | M1 | Built during initial backend scaffolding; D12 |
+| Database access baseline and Unit of Work (trait, SQLx implementation, tests); runtime-checked SQL only | M1 | D9 |
+| No migrations and no schemas | M1 ships none | D5 |
+| Local development environment: root `compose.yaml` including `compose/db.yaml` (PostgreSQL, default profile); backend and frontend run on the host; no broker and no Auth0 emulator | M1 | PRD M1 "development environments"; D4, D15 |
+| Optional local observability Compose profile (`compose/observability.yaml`: Collector, Grafana, Loki, Prometheus, Tempo) | M1 | D4 |
+| Environment configuration: plain environment variables with a typed config struct, committed non-secret per-environment files (`config/`, `frontend/env/`), secrets via untracked local files or platform environment variables; no config crate and no secrets provider wired | M1 | D3 |
+| Frontend scaffolding: TypeScript, Next.js App Router, Tailwind CSS, npm with pinned Node LTS, minimal page, three environment configurations; no UI or state libraries | M1 | PRD M1 "application scaffolding"; D7 |
+| Testing foundation: `cargo test` with `#[tokio::test]`, API tests via `tower::ServiceExt::oneshot`, real PostgreSQL for database tests, hand-written fakes for ports, architecture tests via `cargo_metadata`; Vitest with Testing Library; Playwright; `docs/TESTING.md`; no coverage thresholds | M1 | D1 |
+| GitHub Actions CI only (formatting, linting, build, tests, architecture tests, dependency and secret checks, frontend checks, one aggregate required check) | M1 | D2 |
+| Migration layout and execution mechanism for SQLx Migrate | Proposed by M2's plan when the first table exists; each module's migrations arrive with the milestone that creates its schema | D5; ARCHITECTURE.md section 7.3 |
 | Auth0 integration and JWT validation middleware | M2 | PRD M2 "authentication and account functionality" |
 | Object storage (R2), presigned-URL delivery, upload, retention for class footage | M4 | PRD M4 "uploading, publishing, playback, and retention" |
 | Cloudflare CDN integration for video delivery | Milestone not yet assigned (after initial presigned-URL delivery) | Added later by user decision |
 | Message broker (Pub/Sub), FFmpeg workers, worker hosting on Cloud Run, job tracking | M5 | PRD M5 "background processing" |
 | Production deployment | M7 | PRD M7 "deployment" |
-| Optional local observability Compose stack | Milestone not yet assigned | Layout also open |
+| Deployment (CD) pipelines, container registry, cloud authentication | Milestone not yet assigned | D2 limits M1 to CI only |
+| Backend Dockerfile and container image build | Milestone not yet assigned (first deployment-related milestone) | D14 defers it |
 | dev-cloud provisioning (Cloud Run, Supabase, Secret Manager, Grafana Cloud, other cloud resources) | Milestone not yet assigned | ARCHITECTURE.md section 13 gives no milestone |
 | Vercel frontend hosting setup | Milestone not yet assigned | Needed once a deployed frontend exists |
-| GitHub Actions CI and deployment pipelines | Milestone not yet assigned | ARCHITECTURE.md section 17 defers pipeline detail |
-| OpenAPI generation and Swagger UI | Milestone not yet assigned | |
+| OpenAPI generation and Swagger UI | Milestone not yet assigned; not in M1 | D6 |
 | Tokio in-process event bus | Milestone not yet assigned | Only when a loss-tolerant, non-critical in-process event requirement exists |
-| Test framework selection and `docs/TESTING.md` | Milestone not yet assigned | PRD M7 covers integrated testing; feature work must include tests earlier |
 
 ## Module layers
 
@@ -169,7 +175,7 @@ Rules:
 - API endpoints and external service connections follow the selected environment.
 - Development and production data and resources are isolated.
 - Secrets and credentials stay out of source control.
-- Cloud application secrets use Google Cloud Secret Manager (approved technology; provisioned when the first cloud environment is set up). Configuration tooling is **not decided**. Do not invent a config framework.
+- Cloud application secrets use Google Cloud Secret Manager (approved technology; provisioned when the first cloud environment is set up). Configuration in M1 is plain environment variables with a typed config struct and committed non-secret per-environment files; secrets come from untracked local files or platform environment variables (D3). Do not add a config crate or other config framework.
 
 ## Observability
 
@@ -178,7 +184,7 @@ Rules:
 **Platform:**
 
 - Cloud (dev-cloud and production): Grafana Cloud, initially the free tier (Loki, Mimir, Tempo, Grafana). Collector exports through Grafana Cloud's OTLP endpoint. Do not deploy or maintain Loki, Mimir, or Tempo ourselves in cloud.
-- **dev-local:** optional Docker Compose stack (Collector, Grafana, Loki, Prometheus, Tempo). Must not be required for every dev session. Exact Compose layout is **not decided**.
+- **dev-local:** optional Docker Compose stack (Collector, Grafana, Loki, Prometheus, Tempo). Must not be required for every dev session. It is an optional Compose profile (`compose/observability.yaml`) alongside the default `db` profile (D4).
 - Application instrumentation stays independent of Grafana Cloud so the provider can be replaced without touching business logic.
 
 **Baseline (initial backend scaffolding, via central middleware and reusable code, not per endpoint):**
@@ -226,24 +232,24 @@ KISS, YAGNI, DRY, applicable SOLID. Maintainability and simplicity over speculat
 
 Do not implement, assume, or invent these. Each is open in `docs/ARCHITECTURE.md` as well, or is a detail-level item inside an approved technology.
 
-- Migration directory layout and execution mechanism (the SQLx Migrate tool is approved).
-- Specific testing frameworks, coverage targets, fixtures, and execution policy (test categories are approved).
-- Detailed CI/CD pipeline configuration, deployment authentication, artifact management, and rollback (GitHub Actions is approved).
-- Configuration tooling (the cloud secrets provider is approved). Do not invent a config framework.
+- Migration directory layout and execution mechanism (the SQLx Migrate tool is approved). M1 ships no migrations or schemas; the plan for the first milestone that creates a table proposes the layout.
+- Test coverage targets and load-testing approach (the M1 test stack is approved).
+- Deployment (CD) pipeline configuration, deployment authentication, container registry and image build, artifact management, and rollback (GitHub Actions CI is approved for M1).
+- Any configuration crate, secrets-loading tooling, or wiring of the cloud secrets provider beyond M1's plain environment variables.
 - Infrastructure as Code tooling.
-- Local emulation of managed services (including the broker) and local authentication solution.
-- Exact local Docker Compose layout.
+- Local emulation of managed services (including the broker) and a local authentication solution. M1 provides neither.
+- Problem Details type catalog (M1 uses `type: about:blank` until one is decided).
 - Detailed authorization (permission models, caching, broker-based authz).
 - Application caching and invalidation.
 - API pagination conventions.
 - API rate-limiting mechanism.
 - Database connection pooling configuration.
-- Frontend architecture and state: component organization, server and client state, routing conventions, design system, authentication and API request flows.
+- Frontend architecture and state beyond the M1 scaffold: component organization, server and client state, routing conventions, design system, authentication and API request flows.
 - Video job lifecycle: message contracts, queue contracts, retries and dead-letter handling, idempotency, completion, concurrency and execution limits, whether workers must move from Cloud Run services (the initial approach, ARCHITECTURE.md section 12) to Cloud Run Jobs, transactional outbox.
 - Whether contracts crates may also hold public event definitions. `docs/ARCHITECTURE.md` section 6.1 lists them; this file lists interfaces, DTOs, and public error types. Unanswered question for the user; keep both as written until answered.
 - Upload protocols, CDN authorization mechanism, cache keys, invalidation, byte-range and expiration policy.
 - Collector deployment topology.
 - Specific SLIs, SLOs, and alert thresholds (defined per feature); telemetry retention policies.
-- Final repository and crate directory names (`docs/ARCHITECTURE.md` section 18 is the intended organization, not a requirement to create every directory).
+- Repository and crate layout beyond M1: contracts crate names, `workers/`, `infrastructure/` (M1 uses `docs/ARCHITECTURE.md` section 18 under `backend/`; create other directories only when needed).
 
 Cloud provider, message broker, secrets provider, OpenAPI/Swagger, migration tool, CI/CD, and the frontend stack are approved technologies (see above); they are no longer open. Observability, environment/config rules, and the three local/cloud environments are decided above.
