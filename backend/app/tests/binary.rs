@@ -2,6 +2,9 @@
 
 use std::process::Command;
 
+// The backend starts with the database down (the pool is lazy), so a valid URL is enough.
+const UNREACHABLE_DATABASE_URL: &str = "postgres://nobody:not-a-password@127.0.0.1:1/nodb";
+
 fn backend() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_bjj-backend"));
     command.env_clear();
@@ -28,9 +31,38 @@ fn unknown_environment_exits_non_zero_without_echoing_the_value() {
 }
 
 #[test]
+fn missing_database_url_exits_non_zero_naming_the_variable() {
+    let output = backend().env("BJJ_ENV", "dev-local").output().unwrap();
+
+    assert!(!output.status.success());
+    let logs = String::from_utf8_lossy(&output.stdout);
+    assert!(logs.contains("BJJ_DATABASE_URL: is required"), "{logs}");
+}
+
+#[test]
+fn malformed_database_url_exits_non_zero_without_echoing_it() {
+    let output = backend()
+        .env("BJJ_ENV", "dev-local")
+        .env(
+            "BJJ_DATABASE_URL",
+            "postgres://leaky-user:hunter2@leaky-host:not-a-port/db",
+        )
+        .output()
+        .unwrap();
+
+    assert!(!output.status.success());
+    let logs = String::from_utf8_lossy(&output.stdout);
+    assert!(logs.contains("BJJ_DATABASE_URL"), "{logs}");
+    for part in ["leaky", "hunter2", "not-a-port"] {
+        assert!(!logs.contains(part), "{logs} leaks {part}");
+    }
+}
+
+#[test]
 fn dev_local_refuses_to_export_telemetry_to_a_remote_host() {
     let output = backend()
         .env("BJJ_ENV", "dev-local")
+        .env("BJJ_DATABASE_URL", UNREACHABLE_DATABASE_URL)
         .env(
             "OTEL_EXPORTER_OTLP_ENDPOINT",
             "http://collector.production.example.com",
@@ -46,7 +78,11 @@ fn dev_local_refuses_to_export_telemetry_to_a_remote_host() {
 
 #[test]
 fn production_without_a_telemetry_decision_refuses_to_start() {
-    let output = backend().env("BJJ_ENV", "production").output().unwrap();
+    let output = backend()
+        .env("BJJ_ENV", "production")
+        .env("BJJ_DATABASE_URL", UNREACHABLE_DATABASE_URL)
+        .output()
+        .unwrap();
 
     assert!(!output.status.success());
     let logs = String::from_utf8_lossy(&output.stdout);
@@ -63,7 +99,7 @@ mod shutdown {
         time::{Duration, Instant},
     };
 
-    use super::backend;
+    use super::{UNREACHABLE_DATABASE_URL, backend};
 
     fn free_addr() -> SocketAddr {
         TcpListener::bind("127.0.0.1:0")
@@ -100,6 +136,7 @@ mod shutdown {
         let addr = free_addr();
         let mut child = backend()
             .env("BJJ_ENV", "dev-local")
+            .env("BJJ_DATABASE_URL", UNREACHABLE_DATABASE_URL)
             .env("BJJ_HTTP_BIND_ADDR", addr.to_string())
             .env("BJJ_HTTP_REQUEST_TIMEOUT_SECS", "1")
             .stdout(Stdio::piped())
@@ -139,6 +176,7 @@ mod shutdown {
         let addr = free_addr();
         let mut child = backend()
             .env("BJJ_ENV", "dev-local")
+            .env("BJJ_DATABASE_URL", UNREACHABLE_DATABASE_URL)
             .env("BJJ_HTTP_BIND_ADDR", addr.to_string())
             .stdout(Stdio::piped())
             .spawn()

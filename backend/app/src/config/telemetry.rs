@@ -223,11 +223,16 @@ mod tests {
 
     use crate::config::{AppConfig, ConfigError};
 
+    const DATABASE_URL: &str = "postgres://bjj_test:test-password-123@db.example.internal:5432/bjj";
+
+    /// Loads `vars` plus a valid `BJJ_DATABASE_URL` unless `vars` sets one.
     fn load(vars: &[(&str, &str)]) -> Result<AppConfig, ConfigError> {
-        let vars: HashMap<String, String> = vars
+        let mut vars: HashMap<String, String> = vars
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect();
+        vars.entry("BJJ_DATABASE_URL".to_owned())
+            .or_insert_with(|| DATABASE_URL.to_owned());
         AppConfig::from_lookup(|key| vars.get(key).cloned())
     }
 

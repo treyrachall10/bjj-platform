@@ -9,10 +9,13 @@ rust-version = "1.100"
 publish = false
 
 [workspace.dependencies]
+async-trait = "0.1"
 axum = "0.8"
+cargo_metadata = "0.23"
 futures-util = { version = "0.3", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "tls-rustls"] }
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal"] }
 tower = { version = "0.5", features = ["util"] }
@@ -36,6 +39,8 @@ bjj-gym = { path = "modules/gym" }
 bjj-observability = { path = "shared/observability" }
 bjj-http = { path = "shared/http" }
 bjj-personal-roll = { path = "modules/personal_roll" }
+bjj-postgres = { path = "shared/postgres" }
+bjj-uow = { path = "shared/uow" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

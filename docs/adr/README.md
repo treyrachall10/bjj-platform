@@ -19,6 +19,7 @@ An ADR records one significant architectural or engineering decision, the contex
 | [0002](0002-backend-workspace-and-composition-root.md) | Backend workspace, composition root and liveness | Accepted |
 | [0003](0003-problem-details-and-middleware-stack.md) | Problem Details error model and central middleware stack | Accepted |
 | [0004](0004-backend-observability-baseline.md) | Backend observability baseline | Accepted |
+| [0005](0005-postgres-access-and-unit-of-work.md) | PostgreSQL access, readiness and Unit of Work | Accepted |
 | [0006](0006-local-compose-postgres.md) | Local development environment with Docker Compose and PostgreSQL | Accepted |
 | [0007](0007-local-observability-stack.md) | Optional local observability stack (Collector, Grafana, Loki, Prometheus, Tempo) | Accepted |
 | [0008](0008-frontend-foundation.md) | Frontend foundation | Accepted |

@@ -1,11 +1,12 @@
 //! Typed application configuration, built from environment variables in one place.
 //!
 //! This module is the only code that reads the process environment. Each concern has its own
-//! section file (`http`, `telemetry`, later `database`) and one field on [`AppConfig`].
+//! section file (`http`, `telemetry`, `database`) and one field on [`AppConfig`].
 //! Validation collects every problem so a misconfigured deployment sees all of them at once.
 //! Messages name the variable and the expectation, never the offending value, because a value
 //! may be a secret.
 
+mod database;
 mod http;
 mod secret;
 mod telemetry;
@@ -15,6 +16,7 @@ use std::{fmt, str::FromStr};
 pub use bjj_observability::TelemetryConfig;
 use tracing_subscriber::EnvFilter;
 
+pub use database::DatabaseConfig;
 pub use http::HttpConfig;
 pub use secret::Secret;
 
@@ -75,6 +77,7 @@ pub struct AppConfig {
     pub log_filter: String,
     pub http: HttpConfig,
     pub telemetry: TelemetryConfig,
+    pub database: DatabaseConfig,
 }
 
 impl AppConfig {
@@ -93,15 +96,17 @@ impl AppConfig {
         let environment = reader.required_environment();
         let log_filter = reader.log_filter(environment);
         let http = HttpConfig::load(&mut reader);
+        let database = DatabaseConfig::load(&mut reader);
         let telemetry =
             environment.map(|environment| telemetry::load(&mut reader, environment, &log_filter));
 
-        match (environment, telemetry) {
-            (Some(environment), Some(telemetry)) if reader.issues.is_empty() => Ok(Self {
+        match (reader.issues.is_empty(), environment, database, telemetry) {
+            (true, Some(environment), Some(database), Some(telemetry)) => Ok(Self {
                 environment,
                 log_filter,
                 http,
                 telemetry,
+                database,
             }),
             _ => Err(ConfigError::new(reader.issues)),
         }
@@ -199,11 +204,16 @@ mod tests {
 
     use super::*;
 
+    const DATABASE_URL: &str = "postgres://bjj_test:test-password-123@db.example.internal:5432/bjj";
+
+    /// Loads `vars` plus a valid `BJJ_DATABASE_URL` unless `vars` sets one.
     fn load(vars: &[(&str, &str)]) -> Result<AppConfig, ConfigError> {
-        let vars: HashMap<String, String> = vars
+        let mut vars: HashMap<String, String> = vars
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect();
+        vars.entry("BJJ_DATABASE_URL".to_owned())
+            .or_insert_with(|| DATABASE_URL.to_owned());
         AppConfig::from_lookup(|key| vars.get(key).cloned())
     }
 
@@ -217,6 +227,7 @@ mod tests {
         assert_eq!(config.http.request_timeout, Duration::from_secs(30));
         assert_eq!(config.http.max_body_bytes, 1024 * 1024);
         assert!(config.http.cors_allowed_origins.is_empty());
+        assert_eq!(config.database.max_connections, 5);
     }
 
     #[test]
@@ -281,6 +292,11 @@ mod tests {
             ("BJJ_HTTP_MAX_BODY_BYTES", "leak-2"),
             ("BJJ_CORS_ALLOWED_ORIGINS", "*"),
             ("RUST_LOG", "leak-3=nope=bad"),
+            (
+                "BJJ_DATABASE_URL",
+                "postgres://leak-4:leak-5@host:leak-6/db",
+            ),
+            ("BJJ_DATABASE_MAX_CONNECTIONS", "leak-7"),
         ])
         .unwrap_err();
 
@@ -291,6 +307,8 @@ mod tests {
             "BJJ_HTTP_MAX_BODY_BYTES",
             "BJJ_CORS_ALLOWED_ORIGINS",
             "RUST_LOG",
+            "BJJ_DATABASE_URL",
+            "BJJ_DATABASE_MAX_CONNECTIONS",
         ] {
             assert!(message.contains(key), "{key} missing from {message}");
         }
@@ -298,30 +316,58 @@ mod tests {
     }
 
     #[test]
-    fn config_debug_output_does_not_contain_unrelated_environment() {
-        let config = load(&[("BJJ_ENV", "dev-local"), ("BJJ_DATABASE_URL", "hunter2")]).unwrap();
+    fn database_url_is_required() {
+        let vars = HashMap::from([("BJJ_ENV".to_owned(), "dev-local".to_owned())]);
 
-        assert!(!format!("{config:?}").contains("hunter2"));
+        let error = AppConfig::from_lookup(|key| vars.get(key).cloned()).unwrap_err();
+
+        assert_eq!(error.issues().len(), 1);
+        assert!(error.to_string().contains("BJJ_DATABASE_URL: is required"));
     }
 
-    // AppConfig has no secret field yet. This stands in for one so the guarantee that a `Secret`
-    // inside a config struct stays redacted is tested at the config level; the slice that adds
-    // the first real secret (M1-05, `BJJ_DATABASE_URL`) must test `AppConfig` itself.
     #[test]
-    fn secret_field_next_to_app_config_is_redacted_in_debug_output() {
-        #[derive(Debug)]
-        #[allow(dead_code)]
-        struct ConfigWithSecret {
-            app: AppConfig,
-            database_url: Secret<String>,
+    fn malformed_database_url_is_rejected_without_echoing_any_part_of_it() {
+        let url = "postgres://leaky-user:hunter2@leaky-host:not-a-port/leaky-db";
+
+        let error = load(&[("BJJ_ENV", "dev-local"), ("BJJ_DATABASE_URL", url)]).unwrap_err();
+
+        let message = error.to_string();
+        assert!(message.contains("BJJ_DATABASE_URL"), "{message}");
+        for part in ["leaky", "hunter2", "not-a-port"] {
+            assert!(!message.contains(part), "{message} leaks {part}");
         }
-        let config = ConfigWithSecret {
-            app: load(&[("BJJ_ENV", "dev-local")]).unwrap(),
-            database_url: Secret::new("postgres://user:hunter2@host/db".to_owned()),
-        };
+    }
+
+    #[test]
+    fn database_pool_size_is_configurable_and_must_be_positive() {
+        let config = load(&[
+            ("BJJ_ENV", "dev-local"),
+            ("BJJ_DATABASE_MAX_CONNECTIONS", "12"),
+        ])
+        .unwrap();
+        assert_eq!(config.database.max_connections, 12);
+
+        let error = load(&[
+            ("BJJ_ENV", "dev-local"),
+            ("BJJ_DATABASE_MAX_CONNECTIONS", "0"),
+        ])
+        .unwrap_err();
+        assert!(error.to_string().contains("BJJ_DATABASE_MAX_CONNECTIONS"));
+    }
+
+    #[test]
+    fn config_debug_output_never_contains_the_database_url_or_unrelated_environment() {
+        let config = load(&[("BJJ_ENV", "dev-local"), ("BJJ_UNRELATED", "hunter2")]).unwrap();
 
         for output in [format!("{config:?}"), format!("{config:#?}")] {
-            assert!(!output.contains("hunter2"), "{output}");
+            for secret in [
+                "test-password-123",
+                "bjj_test",
+                "db.example.internal",
+                "hunter2",
+            ] {
+                assert!(!output.contains(secret), "{output} leaks {secret}");
+            }
             assert!(output.contains("<redacted>"), "{output}");
         }
     }

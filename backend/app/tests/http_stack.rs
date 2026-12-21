@@ -23,6 +23,8 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 const FRONTEND: &str = "http://localhost:3000";
+// The middleware stack never opens a database connection; the URL only has to be valid.
+const DATABASE_URL: &str = "postgres://nobody:not-a-password@127.0.0.1:1/nodb";
 
 fn config(extra: &[(&str, &str)]) -> AppConfig {
     let extra: Vec<(String, String)> = extra
@@ -32,6 +34,9 @@ fn config(extra: &[(&str, &str)]) -> AppConfig {
     AppConfig::from_lookup(|key| {
         if key == "BJJ_ENV" {
             return Some("dev-local".to_owned());
+        }
+        if key == "BJJ_DATABASE_URL" {
+            return Some(DATABASE_URL.to_owned());
         }
         extra.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
     })

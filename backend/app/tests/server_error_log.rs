@@ -37,8 +37,12 @@ async fn a_server_error_produces_exactly_one_error_log_line() {
         .finish();
     let _default = tracing::subscriber::set_default(subscriber);
 
-    let config =
-        AppConfig::from_lookup(|key| (key == "BJJ_ENV").then(|| "dev-local".to_owned())).unwrap();
+    let config = AppConfig::from_lookup(|key| match key {
+        "BJJ_ENV" => Some("dev-local".to_owned()),
+        "BJJ_DATABASE_URL" => Some("postgres://nobody:not-a-password@127.0.0.1:1/nodb".to_owned()),
+        _ => None,
+    })
+    .unwrap();
     let app = layers::stack(
         Router::new().route("/boom", get(|| async { StatusCode::INTERNAL_SERVER_ERROR })),
         &config,

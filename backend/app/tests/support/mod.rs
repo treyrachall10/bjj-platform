@@ -112,6 +112,11 @@ impl Backend {
         };
         let mut child = Command::new(env!("CARGO_BIN_EXE_bjj-backend"))
             .env_clear()
+            // The pool is lazy, so a valid URL is enough for tests that only start the process.
+            .env(
+                "BJJ_DATABASE_URL",
+                "postgres://nobody:not-a-password@127.0.0.1:1/nodb",
+            )
             .env("BJJ_HTTP_BIND_ADDR", addr.to_string())
             .envs(env.iter().copied())
             .stdout(Stdio::piped())

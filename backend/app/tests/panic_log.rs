@@ -55,8 +55,13 @@ async fn panics_are_logged_with_location_and_without_runtime_data() {
             .finish(),
     );
     errors::install_panic_hook();
-    let config =
-        AppConfig::from_lookup(|key| (key == "BJJ_ENV").then(|| "dev-local".to_owned())).unwrap();
+    let config = AppConfig::from_lookup(|key| match key {
+        "BJJ_ENV" => Some("dev-local".to_owned()),
+        // The middleware stack never opens a database connection; the URL only has to be valid.
+        "BJJ_DATABASE_URL" => Some("postgres://nobody:not-a-password@127.0.0.1:1/nodb".to_owned()),
+        _ => None,
+    })
+    .unwrap();
     let app = layers::stack(
         Router::new()
             .route("/static", get(static_panic))

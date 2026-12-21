@@ -16,8 +16,10 @@ bjj-gym.workspace = true
 bjj-observability.workspace = true
 bjj-http.workspace = true
 bjj-personal-roll.workspace = true
+bjj-postgres.workspace = true
 
 axum.workspace = true
+opentelemetry.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["sync", "time"] }
