@@ -108,11 +108,10 @@ mod tests {
         );
     }
 
+    #[cfg_attr(bjj_skip_db_tests, ignore = "BJJ_DATABASE_URL is not set")]
     #[tokio::test]
     async fn readiness_is_ok_when_the_database_answers() {
-        let Some(url) = bjj_test_support::database_url() else {
-            return;
-        };
+        let url = bjj_test_support::database_url().expect("BJJ_DATABASE_URL");
 
         let response = get_path("/api/v1/health/ready", database(&url)).await;
 

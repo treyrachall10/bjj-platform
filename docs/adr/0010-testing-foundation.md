@@ -13,7 +13,7 @@ M1-10 delivers a working test harness and written standards so later slices ship
 - Backend tests use `cargo test` with `#[tokio::test]`. API tests use `tower::ServiceExt::oneshot`. Database tests use real PostgreSQL (Compose locally). Ports are faked by hand; there is no mock framework. Architecture tests use `cargo_metadata`. `cargo-nextest` is optional.
 - Frontend unit tests use Vitest and Testing Library. Playwright is the browser-automation tool and runs one smoke spec in M1.
 - There is no coverage threshold.
-- Database tests call `bjj_test_support::database_url()`. If `BJJ_DATABASE_URL` is absent they skip with a clear message, unless `REQUIRE_DB_TESTS=1`, in which case they fail.
+- Database tests are marked with `#[cfg_attr(bjj_skip_db_tests, ignore = "BJJ_DATABASE_URL is not set")]` and call `bjj_test_support::database_url()`. The package `build.rs` sets `bjj_skip_db_tests` when `BJJ_DATABASE_URL` is absent and `REQUIRE_DB_TESTS` is not `1`. Libtest then ignores those tests with that reason, which default `cargo test --workspace --locked` output shows. If `REQUIRE_DB_TESTS=1` and the URL is absent, the tests run and fail.
 - Architecture rules live in a data-driven table in `backend/app/tests/architecture.rs`. `*_contracts` crates may depend on `bjj-uow`. `bjj-uow` and application-facing crates must not depend on `sqlx` or `axum`. Application code in a module crate is kept off SQLx and `bjj-postgres` by a path-based source check; infrastructure paths (`src/infrastructure/`, `src/infrastructure.rs`) are allowed.
 - Standards and commands are in [`docs/TESTING.md`](../TESTING.md).
 

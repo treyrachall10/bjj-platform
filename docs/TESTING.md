@@ -17,7 +17,7 @@ Run backend commands from `backend/`. Run frontend commands from `frontend/` wit
 | Frontend lint | `npm run lint` |
 | Frontend types | `npm run typecheck` |
 | Frontend unit tests | `npm test` |
-| Frontend smoke | `npx playwright test` |
+| Frontend smoke | `npm run test:e2e` |
 | Frontend production build (repeat per env config) | `npm run build:local`, `npm run build:cloud`, `npm run build:production` |
 
 Database tests need Compose PostgreSQL:
@@ -27,9 +27,9 @@ docker compose up -d --wait
 export BJJ_DATABASE_URL=postgres://bjj_dev:bjj_dev_password_not_a_secret@127.0.0.1:5432/bjj
 ```
 
-When `BJJ_DATABASE_URL` is absent, database tests print a skip message that names the variable and return. They do not pass silently. Set `REQUIRE_DB_TESTS=1` (CI does this) to fail instead of skipping.
+When `BJJ_DATABASE_URL` is absent and `REQUIRE_DB_TESTS` is not `1`, each database test is **ignored** with the reason `BJJ_DATABASE_URL is not set`. Default `cargo test --workspace --locked` output shows `ignored, BJJ_DATABASE_URL is not set` and a non-zero ignored count. Those tests are not reported as ordinary passes. Set `REQUIRE_DB_TESTS=1` to fail instead of ignoring when the URL is absent. M1-11 will set `REQUIRE_DB_TESTS=1` in CI.
 
-Playwright starts the frontend dev server (`npm run dev:local`) if one is not already running. Install the browser once with `npx playwright install chromium`.
+`npm run test:e2e` starts the frontend dev server (`npm run dev:local`) if one is not already running. Install the browser once with `npx playwright install chromium`.
 
 ## Test pyramid
 
@@ -54,7 +54,7 @@ Playwright starts the frontend dev server (`npm run dev:local`) if one is not al
 
 - Backend unit tests live in `#[cfg(test)]` modules next to the code.
 - Backend integration and API tests live in the crate's `tests/` directory.
-- Shared database-test policy lives in `bjj-test-support`. Call `bjj_test_support::database_url()` and return when it yields `None`.
+- Shared database-test policy lives in `bjj-test-support`. Mark each database test with `#[cfg_attr(bjj_skip_db_tests, ignore = "BJJ_DATABASE_URL is not set")]` and call `bjj_test_support::database_url()`. The crate `build.rs` sets `bjj_skip_db_tests` when the URL is absent and `REQUIRE_DB_TESTS` is not `1`. Libtest then ignores the test with a visible reason.
 - Architecture rules are tables in `backend/app/tests/architecture.rs`. Add a row when a new layer crate appears.
 - Frontend unit tests live under `frontend/tests/` as `*.test.ts` or `*.test.tsx`.
 - Playwright specs live under `frontend/tests/e2e/`.

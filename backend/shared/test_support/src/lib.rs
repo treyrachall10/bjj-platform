@@ -1,8 +1,10 @@
 //! Shared test helpers for the backend workspace.
 //!
-//! Database tests call [`database_url`]. When `BJJ_DATABASE_URL` is absent the test prints a
-//! skip message and returns, unless `REQUIRE_DB_TESTS=1`, in which case the helper panics so
-//! the test fails instead of passing silently.
+//! Database tests that need PostgreSQL carry
+//! `#[cfg_attr(bjj_skip_db_tests, ignore = "BJJ_DATABASE_URL is not set")]`. When
+//! `BJJ_DATABASE_URL` is absent and `REQUIRE_DB_TESTS` is not `1`, those tests are ignored with a
+//! clear reason, which default `cargo test` output shows. When `REQUIRE_DB_TESTS=1`, they run and
+//! fail if the URL is absent.
 
 /// Development Compose URL documented in `docs/TESTING.md`. Tests still read the real
 /// environment; this constant is only the documented default.
@@ -11,6 +13,9 @@ pub const COMPOSE_DATABASE_URL: &str =
 
 const URL_VAR: &str = "BJJ_DATABASE_URL";
 const REQUIRE_VAR: &str = "REQUIRE_DB_TESTS";
+
+/// Ignore reason shown by libtest when a database test is skipped.
+pub const SKIP_REASON: &str = "BJJ_DATABASE_URL is not set";
 
 /// Outcome of resolving the database-test environment.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,22 +57,40 @@ pub fn resolve_database_test_env(
     }
 }
 
+/// Emits the `bjj_skip_db_tests` cfg for a crate's `build.rs`.
+///
+/// Call this from each package that compiles database tests. Cargo re-runs the build script when
+/// `BJJ_DATABASE_URL` or `REQUIRE_DB_TESTS` changes.
+pub fn emit_database_test_cfg() {
+    println!("cargo::rustc-check-cfg=cfg(bjj_skip_db_tests)");
+    println!("cargo::rerun-if-env-changed={URL_VAR}");
+    println!("cargo::rerun-if-env-changed={REQUIRE_VAR}");
+    if matches!(
+        resolve_database_test_env(
+            std::env::var(URL_VAR).ok().as_deref(),
+            std::env::var(REQUIRE_VAR).ok().as_deref(),
+        ),
+        DatabaseTestEnv::Skip { .. }
+    ) {
+        println!("cargo::rustc-cfg=bjj_skip_db_tests");
+    }
+}
+
 /// Returns the database URL for a test that needs PostgreSQL.
 ///
-/// Prints a skip message and returns `None` when the URL is absent. Panics when
-/// `REQUIRE_DB_TESTS=1` and the URL is absent.
-#[allow(clippy::panic)] // failing the test is the required CI behaviour
+/// Panics when the URL is absent. Tests that can be skipped must also carry
+/// `#[cfg_attr(bjj_skip_db_tests, ignore = "BJJ_DATABASE_URL is not set")]`, so a missing URL is
+/// an ignored result rather than a panic.
+#[allow(clippy::panic)] // a database test that runs without a URL must fail, not pass
 pub fn database_url() -> Option<String> {
     match resolve_database_test_env(
         std::env::var(URL_VAR).ok().as_deref(),
         std::env::var(REQUIRE_VAR).ok().as_deref(),
     ) {
         DatabaseTestEnv::Ready(url) => Some(url),
-        DatabaseTestEnv::Skip { message } => {
-            eprintln!("{message}");
-            None
+        DatabaseTestEnv::Skip { message } | DatabaseTestEnv::Fail { message } => {
+            panic!("{message}")
         }
-        DatabaseTestEnv::Fail { message } => panic!("{message}"),
     }
 }
 

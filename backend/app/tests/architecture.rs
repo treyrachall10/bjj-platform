@@ -243,37 +243,142 @@ fn path_is_allowed(relative: &str, allowed_prefixes: &[&str]) -> bool {
 }
 
 fn strip_comments(source: &str) -> String {
+    let chars: Vec<char> = source.chars().collect();
     let mut out = String::with_capacity(source.len());
-    let mut chars = source.chars().peekable();
-    while let Some(current) = chars.next() {
-        if current == '/' {
-            match chars.peek().copied() {
-                Some('/') => {
-                    chars.next();
-                    for next in chars.by_ref() {
-                        if next == '\n' {
-                            out.push('\n');
-                            break;
-                        }
-                    }
-                }
-                Some('*') => {
-                    chars.next();
-                    let mut previous = '\0';
-                    for next in chars.by_ref() {
-                        if previous == '*' && next == '/' {
-                            break;
-                        }
-                        previous = next;
-                    }
-                }
-                _ => out.push(current),
-            }
-        } else {
-            out.push(current);
+    let mut index = 0;
+    while index < chars.len() {
+        if let Some(next) = skip_comment(&chars, index) {
+            index = next;
+            continue;
         }
+        if let Some(end) = literal_end(&chars, index) {
+            out.extend(chars[index..end].iter());
+            index = end;
+            continue;
+        }
+        out.push(chars[index]);
+        index += 1;
     }
     out
+}
+
+fn skip_comment(chars: &[char], index: usize) -> Option<usize> {
+    if chars.get(index) != Some(&'/') {
+        return None;
+    }
+    match chars.get(index + 1) {
+        Some('/') => {
+            let mut end = index + 2;
+            while end < chars.len() && chars[end] != '\n' {
+                end += 1;
+            }
+            Some(end)
+        }
+        Some('*') => {
+            let mut end = index + 2;
+            let mut depth = 1;
+            while end < chars.len() && depth > 0 {
+                if chars[end] == '/' && chars.get(end + 1) == Some(&'*') {
+                    depth += 1;
+                    end += 2;
+                } else if chars[end] == '*' && chars.get(end + 1) == Some(&'/') {
+                    depth -= 1;
+                    end += 2;
+                } else {
+                    end += 1;
+                }
+            }
+            Some(end)
+        }
+        _ => None,
+    }
+}
+
+fn previous_is_ident(chars: &[char], index: usize) -> bool {
+    index > 0 && is_ident_char(chars[index - 1])
+}
+
+fn is_ident_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || ch == '_'
+}
+
+/// End index (exclusive) of a string, raw string, byte string, C string, or char literal
+/// that starts at `index`. Lifetimes are not char literals.
+fn literal_end(chars: &[char], index: usize) -> Option<usize> {
+    if previous_is_ident(chars, index) {
+        return None;
+    }
+    if let Some(end) = raw_string_end(chars, index) {
+        return Some(end);
+    }
+    let quote_at = match chars.get(index) {
+        Some('"' | '\'') => index,
+        Some('b' | 'c') if chars.get(index + 1) == Some(&'"') => index + 1,
+        _ => return None,
+    };
+    let quote = chars[quote_at];
+    if quote == '\'' {
+        return char_literal_end(chars, quote_at);
+    }
+    let mut end = quote_at + 1;
+    while end < chars.len() {
+        match chars[end] {
+            '\\' => end = (end + 2).min(chars.len()),
+            '"' => return Some(end + 1),
+            _ => end += 1,
+        }
+    }
+    Some(chars.len())
+}
+
+fn raw_string_end(chars: &[char], index: usize) -> Option<usize> {
+    let mut cursor = index;
+    if matches!(chars.get(cursor), Some('b' | 'c')) {
+        cursor += 1;
+    }
+    if chars.get(cursor) != Some(&'r') {
+        return None;
+    }
+    cursor += 1;
+    let mut hashes = 0;
+    while chars.get(cursor) == Some(&'#') {
+        hashes += 1;
+        cursor += 1;
+    }
+    if chars.get(cursor) != Some(&'"') {
+        return None;
+    }
+    cursor += 1;
+    while cursor < chars.len() {
+        if chars[cursor] == '"'
+            && (0..hashes).all(|offset| chars.get(cursor + 1 + offset) == Some(&'#'))
+        {
+            return Some(cursor + 1 + hashes);
+        }
+        cursor += 1;
+    }
+    Some(chars.len())
+}
+
+fn char_literal_end(chars: &[char], quote_at: usize) -> Option<usize> {
+    let next = *chars.get(quote_at + 1)?;
+    if next == '\\' {
+        let mut end = quote_at + 2;
+        if chars.get(end) == Some(&'u') && chars.get(end + 1) == Some(&'{') {
+            end += 2;
+            while end < chars.len() && chars[end] != '}' {
+                end += 1;
+            }
+            end += 1;
+        } else if end < chars.len() {
+            end += 1;
+        }
+        return (chars.get(end) == Some(&'\'')).then_some(end + 1);
+    }
+    if chars.get(quote_at + 2) == Some(&'\'') {
+        return Some(quote_at + 3);
+    }
+    None
 }
 
 fn contains_ident(source: &str, ident: &str) -> bool {
@@ -459,4 +564,32 @@ fn contracts_crates_are_allowed_to_depend_on_bjj_uow() {
 fn rule_tables_are_populated() {
     assert!(!DEPENDENCY_RULES.is_empty());
     assert!(!SOURCE_RULES.is_empty());
+}
+
+#[test]
+fn path_scan_sees_sqlx_after_slashes_inside_a_string() {
+    let source = r#"fn _probe() { let _ = "http://example.com"; let sqlx = 1; let _ = sqlx; }"#;
+    let scanned = strip_comments(source);
+    assert!(
+        contains_ident(&scanned, "sqlx"),
+        "slashes inside a string must not hide later code: {scanned}"
+    );
+}
+
+#[test]
+fn path_scan_sees_bjj_postgres_after_slashes_inside_a_raw_string() {
+    let source = r##"fn _probe() { let _ = r#"http://example.com"#; let bjj_postgres = 1; let _ = bjj_postgres; }"##;
+    let scanned = strip_comments(source);
+    assert!(
+        contains_ident(&scanned, "bjj_postgres"),
+        "slashes inside a raw string must not hide later code: {scanned}"
+    );
+}
+
+#[test]
+fn path_scan_ignores_sqlx_that_appears_only_in_a_comment() {
+    let source = "fn ok() {}\n// use sqlx;\n/* bjj_postgres */\n";
+    let scanned = strip_comments(source);
+    assert!(!contains_ident(&scanned, "sqlx"), "{scanned}");
+    assert!(!contains_ident(&scanned, "bjj_postgres"), "{scanned}");
 }
