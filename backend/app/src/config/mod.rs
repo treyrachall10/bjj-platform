@@ -471,6 +471,49 @@ mod tests {
     }
 
     #[test]
+    fn cloud_refuses_pg_env_when_sqlx_ignores_a_case_variant_query_key() {
+        for (environment, url, key, value) in [
+            (
+                "production",
+                "postgres://nobody:not-a-password@db.example.internal:5432/bjj?sslmode=require&HOSTADDR=203.0.113.50",
+                "PGHOSTADDR",
+                "198.51.100.10",
+            ),
+            (
+                "dev-cloud",
+                "postgres://nobody:not-a-password@db.example.internal:5432/bjj?sslmode=require&Hostaddr=203.0.113.50",
+                "PGHOSTADDR",
+                "198.51.100.10",
+            ),
+            (
+                "production",
+                "postgres:///bjj?sslmode=require&HOST=db.example.internal",
+                "PGHOST",
+                "203.0.113.9",
+            ),
+        ] {
+            let error = load(&[
+                ("BJJ_ENV", environment),
+                ("OTEL_SDK_DISABLED", "true"),
+                ("BJJ_DATABASE_URL", url),
+                (key, value),
+            ])
+            .unwrap_err();
+            let message = error.to_string();
+            assert!(message.contains(key), "{environment} {message}");
+            for leak in [
+                "not-a-password",
+                "db.example.internal",
+                "203.0.113.50",
+                "203.0.113.9",
+                "198.51.100.10",
+            ] {
+                assert!(!message.contains(leak), "{message} leaks {leak}");
+            }
+        }
+    }
+
+    #[test]
     fn database_pool_size_is_configurable_and_must_be_positive() {
         let config = load(&[
             ("BJJ_ENV", "dev-local"),

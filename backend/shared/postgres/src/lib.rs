@@ -23,5 +23,5 @@ mod database;
 mod telemetry;
 mod uow;
 
-pub use database::{Database, DatabaseUnavailable, DatabaseUrl, InvalidDatabaseUrl};
+pub use database::{Database, DatabaseUnavailable, DatabaseUrl, InvalidDatabaseUrl, SqlxTarget};
 pub use uow::{PostgresUnitOfWork, connection};

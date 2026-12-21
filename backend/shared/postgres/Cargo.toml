@@ -12,6 +12,7 @@ bjj-uow.workspace = true
 async-trait.workspace = true
 opentelemetry.workspace = true
 sqlx.workspace = true
+url.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "time"] }
 tracing.workspace = true

@@ -15,8 +15,8 @@
 - Real environment variables override file values. Local secrets live in untracked `config/*.secrets.env`. Cloud secrets are platform-provided environment variables. The provider (and whether that is Google Cloud Secret Manager at runtime) is not decided here and is not wired.
 - Each backend env file labels itself with `BJJ_ENV`. A production or dev-cloud file cannot be loaded under `BJJ_ENV=dev-local`, and a local file cannot be loaded as cloud.
 - `docs/CONFIGURATION.md` is the variable catalog for backend, frontend and Compose, including `BJJ_DATABASE_MAX_CONNECTIONS`, the `BJJ_DB_*` Compose variables, `OTEL_SDK_DISABLED`, and `BJJ_TELEMETRY_ALLOW_NON_LOCAL_EXPORT`.
-- In `dev-cloud` and `production`, `BJJ_DATABASE_URL` must set `sslmode=require`, `verify-ca`, or `verify-full`, and must not target a loopback or `localhost` host.
-- `.gitleaks.toml` extends default secret scanning and allowlists the documented development-only database credentials only on the files permitted to name them.
+- In `dev-cloud` and `production`, `BJJ_DATABASE_URL` is checked against the connection SQLx 0.9.1 will open. The final SSL mode must be `require`, `verify-ca`, or `verify-full`, including after duplicate `sslmode` or `ssl-mode` values. The effective host must not be loopback, `localhost`, an IPv4-mapped loopback address, or a unix socket, including when the exact query keys `host` or `hostaddr` change the connection. Process `PGHOST` or `PGHOSTADDR` is refused when it would change the connection away from the URL alone. SQLx ignores case-variant query keys, so those keys do not count as an override.
+- `.gitleaks.toml` extends default secret scanning and leaves default rules on for every file. The documented development-only database password is allowlisted with a rule-level allowlist, and only on the files permitted to name it.
 - Production sampling of `1.0` is allowed and logged as a warning; it is not a startup failure.
 
 ## Alternatives considered

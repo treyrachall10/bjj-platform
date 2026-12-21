@@ -152,11 +152,13 @@ fn is_env_key(value: &str) -> bool {
     let shaped = matches!(chars.next(), Some('A'..='Z'))
         && chars.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
         && value.contains('_');
+    if value == "PGHOST" || value == "PGHOSTADDR" || value == "RUST_LOG" {
+        return true;
+    }
     shaped
         && (value.starts_with("BJJ_")
             || value.starts_with("OTEL_")
-            || value.starts_with("NEXT_PUBLIC_")
-            || value == "RUST_LOG")
+            || value.starts_with("NEXT_PUBLIC_"))
 }
 
 fn catalog_keys(markdown: &str) -> BTreeSet<String> {
@@ -383,6 +385,18 @@ fn unsafe_combinations_fail_without_echoing_secrets() {
     assert!(message.contains("PGHOSTADDR"), "{message}");
     assert!(!message.contains("127.0.0.1"), "{message}");
     assert!(!message.contains("dummy-not-a-secret"), "{message}");
+
+    local_db.insert(
+        "BJJ_DATABASE_URL".to_owned(),
+        "postgres://dummy:dummy-not-a-secret@db.example.internal:5432/bjj?sslmode=require&HOSTADDR=203.0.113.50"
+            .to_owned(),
+    );
+    local_db.insert("PGHOSTADDR".to_owned(), "198.51.100.10".to_owned());
+    let message = config_from(&local_db).unwrap_err();
+    assert!(message.contains("PGHOSTADDR"), "{message}");
+    assert!(!message.contains("dummy-not-a-secret"), "{message}");
+    assert!(!message.contains("198.51.100.10"), "{message}");
+    assert!(!message.contains("203.0.113.50"), "{message}");
 }
 
 #[test]

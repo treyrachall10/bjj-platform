@@ -34,7 +34,7 @@ cd backend && cargo run -p bjj-backend
 
 ### Cloud (dev-cloud and production)
 
-Do not copy `config/*.env` onto a host as a secret store. Inject the same keys as environment variables. `BJJ_DATABASE_URL` in those environments must leave SQLx with a final SSL mode of `require`, `verify-ca`, or `verify-full`. A later duplicate `sslmode`, or `ssl-mode`, that weakens TLS is rejected. The effective host must not be loopback, `localhost`, an IPv4-mapped loopback address, or a unix socket, including when `host` or `hostaddr` query parameters change the connection. In these environments the process must not set `PGHOST` or `PGHOSTADDR` when that would change the connection away from the URL. The default SQLx mode `prefer` can fall back to plaintext and is rejected. Errors name the variable and never print the URL or password.
+Do not copy `config/*.env` onto a host as a secret store. Inject the same keys as environment variables. `BJJ_DATABASE_URL` in those environments must leave SQLx with a final SSL mode of `require`, `verify-ca`, or `verify-full`. A later duplicate `sslmode`, or `ssl-mode`, that weakens TLS is rejected. The effective host must not be loopback, `localhost`, an IPv4-mapped loopback address, or a unix socket, including when `host` or `hostaddr` query parameters change the connection. In these environments the process must not set `PGHOST` or `PGHOSTADDR` when that would change the connection SQLx would open from the URL alone. SQLx applies only the exact query keys `host` and `hostaddr`; a case variant such as `HOST` or `HOSTADDR` does not override the process value. The default SQLx mode `prefer` can fall back to plaintext and is rejected. Errors name the variable and never print the URL or password.
 
 Until a real Collector endpoint exists, cloud files use `*.example` placeholder hosts. `https` OTLP endpoints are rejected until Collector topology is decided ([ADR-0004](adr/0004-backend-observability-baseline.md)).
 
@@ -60,7 +60,7 @@ Startup logs the environment, bind address, log level (the first `RUST_LOG` dire
 
 ## Variable catalog
 
-A name appears here only if configuration, Compose, the frontend, or the OpenTelemetry SDK reads it. `backend/app/tests/config_files.rs` checks that this catalog and those readers stay aligned.
+A name appears here only if configuration, Compose, the frontend, or the OpenTelemetry SDK reads it. `backend/app/tests/config_files.rs` checks that this catalog and those readers stay aligned, including `PGHOST` and `PGHOSTADDR`.
 
 ### Backend (typed `AppConfig` and startup)
 
@@ -73,6 +73,8 @@ A name appears here only if configuration, Compose, the frontend, or the OpenTel
 | `BJJ_CORS_ALLOWED_ORIGINS` | comma-separated browser origins; empty allows none | empty | no |
 | `BJJ_DATABASE_URL` | PostgreSQL URL. Validated at startup; errors name the variable and never print the URL. Cloud environments require a final SQLx SSL mode of `require` or stricter and a non-local effective host, including query `host`, `hostaddr`, and unix-socket overrides. | required | **yes** |
 | `BJJ_DATABASE_MAX_CONNECTIONS` | pool size, positive integer (pool tuning is deferred) | `5` | no |
+| `PGHOST` | libpq host that SQLx reads when the URL does not override it. In `dev-cloud` and `production`, refused when it would change the connection away from `BJJ_DATABASE_URL`. SQLx applies only the exact query key `host`. | unset | no |
+| `PGHOSTADDR` | libpq address that SQLx reads when the URL does not override it. Same cloud rule as `PGHOST`. SQLx applies only the exact query key `hostaddr`. | unset | no |
 | `RUST_LOG` | `tracing` filter directives | per environment (table above) | no |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP/HTTP base URL. `http` only. Unset exports nothing in `dev-local`. Required in cloud unless `OTEL_SDK_DISABLED=true`. | unset | no |
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | only `http/protobuf` | `http/protobuf` | no |
