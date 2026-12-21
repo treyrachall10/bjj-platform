@@ -6,7 +6,11 @@ use axum::Router;
 use tokio::{net::TcpListener, sync::oneshot};
 use tracing::{error, info, warn};
 
-use crate::{composition, config::AppConfig, http::errors};
+use crate::{
+    composition,
+    config::{AppConfig, Environment},
+    http::errors,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum RunError {
@@ -27,8 +31,20 @@ pub async fn run(config: AppConfig) -> Result<(), RunError> {
         version = env!("CARGO_PKG_VERSION"),
         environment = %config.environment,
         bind_addr = %config.http.bind_addr,
+        // First directive only: the rest of the default filter names crate targets
+        // such as `opentelemetry_sdk`, which must not appear as raw SDK log lines.
+        log_level = config.log_filter.split(',').next().unwrap_or("info"),
+        sampling_ratio = config.telemetry.sampling_ratio,
         "starting backend"
     );
+    if config.environment == Environment::Production
+        && (config.telemetry.sampling_ratio - 1.0).abs() < f64::EPSILON
+    {
+        warn!(
+            sampling_ratio = config.telemetry.sampling_ratio,
+            "production sampler ratio is 1.0; the documented default is 0.2"
+        );
+    }
 
     errors::install_panic_hook();
     let drain_deadline = config.http.request_timeout;

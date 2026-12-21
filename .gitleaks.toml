@@ -1,0 +1,31 @@
+# Secret scanning for this repository. Used by M1-11 CI; run locally with:
+#   gitleaks detect --source . --config .gitleaks.toml --no-git
+# Default Gitleaks rules stay on. The allowlist only covers the documented
+# development-only database credentials, and only on the files that are allowed
+# to name them.
+
+title = "BJJ Platform"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "bjj-dev-db-password"
+description = "Documented development-only PostgreSQL password; allowed only in local files"
+regex = '''bjj_dev_password_not_a_secret'''
+keywords = ["bjj_dev_password_not_a_secret"]
+
+[allowlist]
+description = "Documented dev-only database credentials, only on approved local files"
+paths = [
+  '''(?:^|/)\.env\.example$''',
+  '''(?:^|/)\.gitleaks\.toml$''',
+  '''(?:^|/)config/dev-local\.env$''',
+  '''(?:^|/)docs/adr/0006-local-compose-postgres\.md$''',
+  '''(?:^|/)docs/adr/0009-environment-configuration-and-secrets\.md$''',
+  # Existing local-development references from earlier slices (Compose, backend README, local Grafana).
+  '''(?:^|/)compose/db\.yaml$''',
+  '''(?:^|/)compose/observability\.yaml$''',
+  '''(?:^|/)backend/README\.md$''',
+  '''(?:^|/)observability/README\.md$''',
+]

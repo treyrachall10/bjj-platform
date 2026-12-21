@@ -80,7 +80,10 @@ fn dev_local_refuses_to_export_telemetry_to_a_remote_host() {
 fn production_without_a_telemetry_decision_refuses_to_start() {
     let output = backend()
         .env("BJJ_ENV", "production")
-        .env("BJJ_DATABASE_URL", UNREACHABLE_DATABASE_URL)
+        .env(
+            "BJJ_DATABASE_URL",
+            "postgres://nobody:not-a-password@db.example.internal:5432/nodb?sslmode=require",
+        )
         .output()
         .unwrap();
 

@@ -96,7 +96,7 @@ impl AppConfig {
         let environment = reader.required_environment();
         let log_filter = reader.log_filter(environment);
         let http = HttpConfig::load(&mut reader);
-        let database = DatabaseConfig::load(&mut reader);
+        let database = DatabaseConfig::load(&mut reader, environment);
         let telemetry =
             environment.map(|environment| telemetry::load(&mut reader, environment, &log_filter));
 
@@ -205,6 +205,8 @@ mod tests {
     use super::*;
 
     const DATABASE_URL: &str = "postgres://bjj_test:test-password-123@db.example.internal:5432/bjj";
+    const CLOUD_DATABASE_URL: &str =
+        "postgres://bjj_test:test-password-123@db.example.internal:5432/bjj?sslmode=require";
 
     /// Loads `vars` plus a valid `BJJ_DATABASE_URL` unless `vars` sets one.
     fn load(vars: &[(&str, &str)]) -> Result<AppConfig, ConfigError> {
@@ -212,8 +214,18 @@ mod tests {
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect();
+        let cloud = matches!(
+            vars.get("BJJ_ENV").map(String::as_str),
+            Some("dev-cloud" | "production")
+        );
         vars.entry("BJJ_DATABASE_URL".to_owned())
-            .or_insert_with(|| DATABASE_URL.to_owned());
+            .or_insert_with(|| {
+                if cloud {
+                    CLOUD_DATABASE_URL.to_owned()
+                } else {
+                    DATABASE_URL.to_owned()
+                }
+            });
         AppConfig::from_lookup(|key| vars.get(key).cloned())
     }
 
@@ -336,6 +348,50 @@ mod tests {
         for part in ["leaky", "hunter2", "not-a-port"] {
             assert!(!message.contains(part), "{message} leaks {part}");
         }
+    }
+
+    #[test]
+    fn cloud_database_url_requires_strict_sslmode_without_echoing_the_url() {
+        for environment in ["dev-cloud", "production"] {
+            let error = load(&[
+                ("BJJ_ENV", environment),
+                ("OTEL_SDK_DISABLED", "true"),
+                ("BJJ_DATABASE_URL", DATABASE_URL),
+            ])
+            .unwrap_err();
+            let message = error.to_string();
+            assert!(message.contains("BJJ_DATABASE_URL"), "{message}");
+            assert!(message.contains("sslmode=require"), "{message}");
+            assert!(!message.contains("test-password-123"), "{message}");
+            assert!(!message.contains("db.example.internal"), "{message}");
+        }
+
+        for mode in ["require", "verify-ca", "verify-full"] {
+            let url = format!("{DATABASE_URL}?sslmode={mode}");
+            load(&[
+                ("BJJ_ENV", "production"),
+                ("OTEL_SDK_DISABLED", "true"),
+                ("BJJ_DATABASE_URL", &url),
+            ])
+            .unwrap_or_else(|error| panic!("{mode}: {error}"));
+        }
+    }
+
+    #[test]
+    fn cloud_database_url_must_not_point_at_a_local_host() {
+        let error = load(&[
+            ("BJJ_ENV", "production"),
+            ("OTEL_SDK_DISABLED", "true"),
+            (
+                "BJJ_DATABASE_URL",
+                "postgres://nobody:not-a-password@127.0.0.1:5432/bjj?sslmode=require",
+            ),
+        ])
+        .unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("BJJ_DATABASE_URL"), "{message}");
+        assert!(!message.contains("127.0.0.1"), "{message}");
+        assert!(!message.contains("not-a-password"), "{message}");
     }
 
     #[test]
