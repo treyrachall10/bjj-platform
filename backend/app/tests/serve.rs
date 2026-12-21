@@ -29,12 +29,10 @@ fn config(database_url: &str) -> AppConfig {
     .unwrap()
 }
 
+#[cfg_attr(bjj_skip_db_tests, ignore = "BJJ_DATABASE_URL is not set")]
 #[tokio::test]
 async fn serves_readiness_when_the_database_is_up() {
-    let Ok(url) = std::env::var("BJJ_DATABASE_URL") else {
-        eprintln!("BJJ_DATABASE_URL is not set; skipping database test");
-        return;
-    };
+    let url = bjj_test_support::database_url().expect("BJJ_DATABASE_URL");
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let router = composition::compose(&config(&url));

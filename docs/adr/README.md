@@ -23,3 +23,4 @@ An ADR records one significant architectural or engineering decision, the contex
 | [0006](0006-local-compose-postgres.md) | Local development environment with Docker Compose and PostgreSQL | Accepted |
 | [0007](0007-local-observability-stack.md) | Optional local observability stack (Collector, Grafana, Loki, Prometheus, Tempo) | Accepted |
 | [0008](0008-frontend-foundation.md) | Frontend foundation | Accepted |
+| [0010](0010-testing-foundation.md) | Testing foundation | Accepted |

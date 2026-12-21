@@ -16,7 +16,11 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "time"] }
 tracing.workspace = true
 
+[build-dependencies]
+bjj-test-support.workspace = true
+
 [dev-dependencies]
+bjj-test-support.workspace = true
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["time"] }
 tracing-subscriber.workspace = true

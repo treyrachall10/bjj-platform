@@ -29,7 +29,12 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 url.workspace = true
 
+[build-dependencies]
+bjj-test-support.workspace = true
+
 [dev-dependencies]
+bjj-test-support.workspace = true
+cargo_metadata.workspace = true
 opentelemetry-proto = { version = "0.33", default-features = false, features = ["gen-tonic-messages", "trace", "metrics", "logs"] }
 prost = "0.14"
 futures-util.workspace = true
