@@ -18,7 +18,9 @@
     "start:cloud": "node scripts/with-env.mjs dev-cloud start",
     "start:production": "node scripts/with-env.mjs production start",
     "lint": "eslint .",
-    "typecheck": "node scripts/with-env.mjs dev-local typegen && tsc --noEmit"
+    "typecheck": "node scripts/with-env.mjs dev-local typegen && tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "next": "16.5.3",
@@ -26,13 +28,19 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.1",
     "@tailwindcss/turbopack": "4.3.3",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
     "@types/node": "^26",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "6.3.1",
     "eslint": "^9.39.5",
     "eslint-config-next": "16.5.3",
+    "jsdom": "31.3.0",
     "tailwindcss": "4.3.3",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "5.1.2"
   }
 }

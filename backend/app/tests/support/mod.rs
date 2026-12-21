@@ -12,9 +12,13 @@ use std::{
 };
 
 use axum::{Router, body::Bytes, extract::Path, extract::State, routing::post};
-use opentelemetry_proto::tonic::collector::{
-    logs::v1::ExportLogsServiceRequest, metrics::v1::ExportMetricsServiceRequest,
-    trace::v1::ExportTraceServiceRequest,
+use opentelemetry_proto::tonic::{
+    collector::{
+        logs::v1::ExportLogsServiceRequest, metrics::v1::ExportMetricsServiceRequest,
+        trace::v1::ExportTraceServiceRequest,
+    },
+    common::v1::{KeyValue, any_value::Value},
+    metrics::v1::metric::Data,
 };
 use prost::Message;
 use tokio::{
@@ -71,6 +75,36 @@ impl Receiver {
             .iter()
             .map(|body| ExportLogsServiceRequest::decode(body.as_slice()).unwrap())
             .collect()
+    }
+
+    /// Histogram points for `name`, as `(attributes, count)` pairs.
+    pub fn histogram_points(&self, name: &str) -> Vec<(Vec<KeyValue>, u64)> {
+        self.metric_requests()
+            .into_iter()
+            .flat_map(|request| request.resource_metrics)
+            .flat_map(|resource| resource.scope_metrics)
+            .flat_map(|scope| scope.metrics)
+            .find(|metric| metric.name == name)
+            .and_then(|metric| match metric.data? {
+                Data::Histogram(histogram) => Some(
+                    histogram
+                        .data_points
+                        .into_iter()
+                        .map(|point| (point.attributes, point.count))
+                        .collect(),
+                ),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
+    /// True when a histogram point for `name` carries every expected attribute.
+    pub fn metric_has_attributes(&self, name: &str, expected: &[(&str, &str)]) -> bool {
+        self.histogram_points(name).iter().any(|(attributes, _)| {
+            expected
+                .iter()
+                .all(|(key, value)| string_attribute(attributes, key).as_deref() == Some(*value))
+        })
     }
 
     /// Everything received, as text, for scanning for data that must not be there.
@@ -198,4 +232,15 @@ impl Drop for Backend {
     fn drop(&mut self) {
         let _ = self.child.kill();
     }
+}
+
+/// String or integer attribute value, used by telemetry assertions.
+pub fn string_attribute(attributes: &[KeyValue], key: &str) -> Option<String> {
+    attributes.iter().find(|kv| kv.key == key).and_then(|kv| {
+        match kv.value.as_ref()?.value.as_ref()? {
+            Value::StringValue(text) => Some(text.clone()),
+            Value::IntValue(number) => Some(number.to_string()),
+            _ => None,
+        }
+    })
 }

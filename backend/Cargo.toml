@@ -40,6 +40,7 @@ bjj-observability = { path = "shared/observability" }
 bjj-http = { path = "shared/http" }
 bjj-personal-roll = { path = "modules/personal_roll" }
 bjj-postgres = { path = "shared/postgres" }
+bjj-test-support = { path = "shared/test_support" }
 bjj-uow = { path = "shared/uow" }
 
 [workspace.lints.rust]
