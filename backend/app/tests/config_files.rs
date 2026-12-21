@@ -48,34 +48,60 @@ fn frontend_file(name: &str) -> BTreeMap<String, String> {
     parse_env_file(&repo_root().join("frontend/env").join(format!("{name}.env")))
 }
 
-/// Applies `file` under the documented precedence: values already in `process` win.
-/// Refuses an env-label mismatch between the file name, the file's `BJJ_ENV`, and a process `BJJ_ENV`.
-fn load_labeled_file(
-    file_name: &str,
-    file: &BTreeMap<String, String>,
+/// Runs the documented local loader: already-exported variables win, and a file whose
+/// `BJJ_ENV` disagrees with the selected environment or the process is refused.
+fn load_environment(
+    selected: &str,
     process: &BTreeMap<String, String>,
 ) -> Result<BTreeMap<String, String>, String> {
-    let file_env = file
-        .get("BJJ_ENV")
-        .ok_or_else(|| format!("{file_name}: BJJ_ENV is required in the file"))?;
-    if file_env != file_name {
-        return Err(format!(
-            "{file_name}: file BJJ_ENV does not match the file name"
-        ));
+    let mut command = Command::new("bash");
+    command.args([
+        "-c",
+        r#"
+set -euo pipefail
+root="$1"
+selected="$2"
+# shellcheck source=/dev/null
+. "$root/config/load-backend-env.sh"
+bjj_load_backend_env "$selected"
+python3 -c 'import json, os, sys; json.dump(dict(os.environ), sys.stdout)'
+"#,
+        "bjj-load",
+    ]);
+    command.arg(repo_root());
+    command.arg(selected);
+    command.env_clear();
+    if let Some(path) = std::env::var_os("PATH") {
+        command.env("PATH", path);
     }
-    if let Some(process_env) = process.get("BJJ_ENV")
-        && process_env != file_env
-    {
-        return Err(format!(
-            "{file_name}: cannot load under BJJ_ENV={process_env}"
-        ));
-    }
-
-    let mut merged = file.clone();
     for (key, value) in process {
-        merged.insert(key.clone(), value.clone());
+        command.env(key, value);
     }
-    Ok(merged)
+    let output = command
+        .output()
+        .map_err(|error| format!("documented loader failed to start: {error}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).into_owned());
+    }
+    serde_json_from_env(&output.stdout)
+}
+
+fn serde_json_from_env(bytes: &[u8]) -> Result<BTreeMap<String, String>, String> {
+    let value: serde_json::Value = serde_json::from_slice(bytes)
+        .map_err(|error| format!("documented loader produced invalid env JSON: {error}"))?;
+    let object = value
+        .as_object()
+        .ok_or_else(|| "documented loader env JSON was not an object".to_owned())?;
+    let mut vars = BTreeMap::new();
+    for (key, value) in object {
+        let Some(text) = value.as_str() else {
+            return Err(format!(
+                "documented loader env value for {key} was not a string"
+            ));
+        };
+        vars.insert(key.clone(), text.to_owned());
+    }
+    Ok(vars)
 }
 
 fn dummy_secrets(environment: &str) -> BTreeMap<String, String> {
@@ -186,7 +212,7 @@ fn each_environment_file_plus_dummy_secrets_loads_and_validates() {
             !file.contains_key("OTEL_EXPORTER_OTLP_HEADERS"),
             "{name} must not commit exporter headers"
         );
-        let merged = load_labeled_file(name, &file, &dummy_secrets(name)).unwrap();
+        let merged = load_environment(name, &dummy_secrets(name)).unwrap();
         let config = config_from(&merged).unwrap_or_else(|error| panic!("{name}: {error}"));
         assert_eq!(config.environment.as_str(), name);
     }
@@ -194,33 +220,13 @@ fn each_environment_file_plus_dummy_secrets_loads_and_validates() {
 
 #[test]
 fn changing_only_the_environment_file_changes_sampling_and_log_defaults() {
-    let local = config_from(
-        &load_labeled_file(
-            "dev-local",
-            &backend_file("dev-local"),
-            &dummy_secrets("dev-local"),
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    let cloud = config_from(
-        &load_labeled_file(
-            "dev-cloud",
-            &backend_file("dev-cloud"),
-            &dummy_secrets("dev-cloud"),
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    let production = config_from(
-        &load_labeled_file(
-            "production",
-            &backend_file("production"),
-            &dummy_secrets("production"),
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let local =
+        config_from(&load_environment("dev-local", &dummy_secrets("dev-local")).unwrap()).unwrap();
+    let cloud =
+        config_from(&load_environment("dev-cloud", &dummy_secrets("dev-cloud")).unwrap()).unwrap();
+    let production =
+        config_from(&load_environment("production", &dummy_secrets("production")).unwrap())
+            .unwrap();
 
     assert_eq!(local.telemetry.sampling_ratio, 1.0);
     assert_eq!(cloud.telemetry.sampling_ratio, 1.0);
@@ -237,39 +243,71 @@ fn changing_only_the_environment_file_changes_sampling_and_log_defaults() {
 fn process_environment_overrides_file_values() {
     let mut process = dummy_secrets("dev-local");
     process.insert("BJJ_HTTP_REQUEST_TIMEOUT_SECS".to_owned(), "5".to_owned());
-    let merged = load_labeled_file("dev-local", &backend_file("dev-local"), &process).unwrap();
+    let merged = load_environment("dev-local", &process).unwrap();
     let config = config_from(&merged).unwrap();
     assert_eq!(config.http.request_timeout, Duration::from_secs(5));
 }
 
 #[test]
 fn env_files_cannot_be_loaded_under_a_mismatched_environment() {
-    let production = backend_file("production");
-    let local = backend_file("dev-local");
-    let cloud = backend_file("dev-cloud");
-
     let mut as_local = dummy_secrets("dev-local");
     as_local.insert("BJJ_ENV".to_owned(), "dev-local".to_owned());
-    let error = load_labeled_file("production", &production, &as_local).unwrap_err();
+    let error = load_environment("production", &as_local).unwrap_err();
     assert!(error.contains("cannot load"), "{error}");
+    assert!(error.contains("BJJ_ENV"), "{error}");
 
-    let error = load_labeled_file("dev-cloud", &cloud, &as_local).unwrap_err();
+    let error = load_environment("dev-cloud", &as_local).unwrap_err();
     assert!(error.contains("cannot load"), "{error}");
 
     let mut as_production = dummy_secrets("production");
     as_production.insert("BJJ_ENV".to_owned(), "production".to_owned());
-    let error = load_labeled_file("dev-local", &local, &as_production).unwrap_err();
+    let error = load_environment("dev-local", &as_production).unwrap_err();
     assert!(error.contains("cannot load"), "{error}");
 }
 
 #[test]
-fn unsafe_combinations_fail_without_echoing_secrets() {
-    let local = load_labeled_file(
-        "dev-local",
-        &backend_file("dev-local"),
-        &dummy_secrets("dev-local"),
+fn documented_loader_refuses_a_file_whose_label_disagrees_with_the_selection() {
+    let dir = std::env::temp_dir().join(format!("bjj-load-mismatch-{}", std::process::id()));
+    fs::create_dir_all(dir.join("config")).unwrap();
+    fs::write(
+        dir.join("config/dev-local.env"),
+        "BJJ_ENV=production\nBJJ_HTTP_REQUEST_TIMEOUT_SECS=30\n",
     )
     .unwrap();
+    fs::copy(
+        repo_root().join("config/load-backend-env.sh"),
+        dir.join("config/load-backend-env.sh"),
+    )
+    .unwrap();
+
+    let output = Command::new("bash")
+        .args([
+            "-c",
+            r#"
+set -euo pipefail
+root="$1"
+. "$root/config/load-backend-env.sh"
+bjj_load_backend_env dev-local
+"#,
+            "bjj-load",
+        ])
+        .arg(&dir)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .output()
+        .unwrap();
+    let _ = fs::remove_dir_all(&dir);
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains("BJJ_ENV disagrees with selected environment"),
+        "{error}"
+    );
+}
+
+#[test]
+fn unsafe_combinations_fail_without_echoing_secrets() {
+    let local = load_environment("dev-local", &dummy_secrets("dev-local")).unwrap();
 
     let mut remote_export = local.clone();
     remote_export.insert(
@@ -289,12 +327,7 @@ fn unsafe_combinations_fail_without_echoing_secrets() {
     );
     config_from(&remote_export).unwrap();
 
-    let mut cloud = load_labeled_file(
-        "production",
-        &backend_file("production"),
-        &dummy_secrets("production"),
-    )
-    .unwrap();
+    let mut cloud = load_environment("production", &dummy_secrets("production")).unwrap();
     cloud.remove("OTEL_EXPORTER_OTLP_ENDPOINT");
     let message = config_from(&cloud).unwrap_err();
     assert!(
@@ -312,12 +345,7 @@ fn unsafe_combinations_fail_without_echoing_secrets() {
     let message = config_from(&cloud).unwrap_err();
     assert!(message.contains("OTEL_SDK_DISABLED"), "{message}");
 
-    let mut weak_ssl = load_labeled_file(
-        "production",
-        &backend_file("production"),
-        &dummy_secrets("production"),
-    )
-    .unwrap();
+    let mut weak_ssl = load_environment("production", &dummy_secrets("production")).unwrap();
     weak_ssl.insert(
         "BJJ_DATABASE_URL".to_owned(),
         "postgres://dummy:dummy-not-a-secret@db.example.internal:5432/bjj?sslmode=prefer"
@@ -327,26 +355,39 @@ fn unsafe_combinations_fail_without_echoing_secrets() {
     assert!(message.contains("sslmode=require"), "{message}");
     assert!(!message.contains("dummy-not-a-secret"), "{message}");
 
-    let mut local_db = load_labeled_file(
-        "dev-cloud",
-        &backend_file("dev-cloud"),
-        &dummy_secrets("dev-cloud"),
-    )
-    .unwrap();
+    let mut local_db = load_environment("dev-cloud", &dummy_secrets("dev-cloud")).unwrap();
     local_db.insert("BJJ_DATABASE_URL".to_owned(), LOCAL_DUMMY_URL.to_owned());
     let message = config_from(&local_db).unwrap_err();
     assert!(message.contains("BJJ_DATABASE_URL"), "{message}");
     assert!(!message.contains("127.0.0.1"), "{message}");
+
+    for url in [
+        "postgres://dummy:dummy-not-a-secret@db.example.internal:5432/bjj?sslmode=require&host=127.0.0.1",
+        "postgres://dummy:dummy-not-a-secret@db.example.internal:5432/bjj?sslmode=require&hostaddr=127.0.0.1",
+        "postgres://dummy:dummy-not-a-secret@db.example.internal:5432/bjj?sslmode=require&host=/var/run/postgresql",
+        "postgres://dummy:dummy-not-a-secret@db.example.internal:5432/bjj?sslmode=require&sslmode=disable",
+        "postgres://dummy:dummy-not-a-secret@db.example.internal:5432/bjj?sslmode=require&ssl-mode=disable",
+        "postgres://dummy:dummy-not-a-secret@[::ffff:127.0.0.1]:5432/bjj?sslmode=require",
+    ] {
+        local_db.insert("BJJ_DATABASE_URL".to_owned(), url.to_owned());
+        let message = config_from(&local_db).unwrap_err();
+        assert!(message.contains("BJJ_DATABASE_URL"), "{url}: {message}");
+        assert!(!message.contains("dummy-not-a-secret"), "{message}");
+        assert!(!message.contains("127.0.0.1"), "{message}");
+        assert!(!message.contains("/var/run/postgresql"), "{message}");
+    }
+
+    local_db.insert("BJJ_DATABASE_URL".to_owned(), CLOUD_DUMMY_URL.to_owned());
+    local_db.insert("PGHOSTADDR".to_owned(), "127.0.0.1".to_owned());
+    let message = config_from(&local_db).unwrap_err();
+    assert!(message.contains("PGHOSTADDR"), "{message}");
+    assert!(!message.contains("127.0.0.1"), "{message}");
+    assert!(!message.contains("dummy-not-a-secret"), "{message}");
 }
 
 #[test]
 fn production_sampler_ratio_one_is_accepted() {
-    let mut vars = load_labeled_file(
-        "production",
-        &backend_file("production"),
-        &dummy_secrets("production"),
-    )
-    .unwrap();
+    let mut vars = load_environment("production", &dummy_secrets("production")).unwrap();
     vars.insert("OTEL_TRACES_SAMPLER_ARG".to_owned(), "1.0".to_owned());
     let config = config_from(&vars).unwrap();
     assert_eq!(config.telemetry.sampling_ratio, 1.0);
@@ -470,7 +511,7 @@ fn wait_until_listening(addr: SocketAddr, child: &mut std::process::Child) {
 #[test]
 fn the_same_binary_starts_with_each_environment_file() {
     for name in ["dev-local", "dev-cloud", "production"] {
-        let merged = load_labeled_file(name, &backend_file(name), &dummy_secrets(name)).unwrap();
+        let merged = load_environment(name, &dummy_secrets(name)).unwrap();
         let addr = free_addr();
         let mut command = Command::new(env!("CARGO_BIN_EXE_bjj-backend"));
         command.env_clear();
@@ -525,12 +566,7 @@ fn the_same_binary_starts_with_each_environment_file() {
 
 #[test]
 fn startup_log_includes_non_secret_settings() {
-    let merged = load_labeled_file(
-        "dev-local",
-        &backend_file("dev-local"),
-        &dummy_secrets("dev-local"),
-    )
-    .unwrap();
+    let merged = load_environment("dev-local", &dummy_secrets("dev-local")).unwrap();
     let addr = free_addr();
     let mut command = Command::new(env!("CARGO_BIN_EXE_bjj-backend"));
     command.env_clear();
@@ -560,12 +596,16 @@ fn startup_log_includes_non_secret_settings() {
         .read_to_string(&mut logs)
         .unwrap();
     assert!(logs.contains("starting backend"), "{logs}");
+    assert!(logs.contains("environment"), "{logs}");
+    assert!(logs.contains("dev-local"), "{logs}");
+    assert!(logs.contains("log_level"), "{logs}");
+    assert!(logs.contains("debug"), "{logs}");
+    assert!(logs.contains("sampling_ratio"), "{logs}");
     assert!(
-        logs.contains("log_level") || logs.contains("debug"),
-        "{logs}"
-    );
-    assert!(
-        logs.contains("sampling_ratio") || logs.contains("1.0") || logs.contains("1"),
+        logs.contains("sampling_ratio=1.0")
+            || logs.contains("sampling_ratio=1")
+            || logs.contains(r#""sampling_ratio":1.0"#)
+            || logs.contains(r#""sampling_ratio":1"#),
         "{logs}"
     );
     assert!(!logs.contains(LOCAL_DUMMY_URL), "{logs}");

@@ -11,33 +11,30 @@ One way to configure `dev-local`, `dev-cloud` and `production`. The same backend
 3. **Precedence:** a variable already set in the real environment wins over the file. Files never override an exported value.
 4. **Secrets** are never committed. Locally they come from untracked `config/*.secrets.env` (git-ignored). In `dev-cloud` and `production` they come from platform-provided environment variables. The secrets provider and any loading tool are not decided.
 
-Each backend env file sets `BJJ_ENV` to the environment named by the file. Loading `config/production.env` or `config/dev-cloud.env` under `BJJ_ENV=dev-local`, or the reverse, is an env-label mismatch and must be refused before the process starts. The backend test `backend/app/tests/config_files.rs` is the executable form of that loader.
+Each backend env file sets `BJJ_ENV` to the environment named by the file. The local loader refuses a file whose `BJJ_ENV` disagrees with the selected environment or with an already-exported `BJJ_ENV`. The backend binary never sees a file name; it only reads the variables that are already in the process environment. `backend/app/tests/config_files.rs` runs this loader.
 
 ### Local backend (dev-local)
 
 From the repository root, after `docker compose up -d --wait`:
 
 ```bash
-# Apply config/dev-local.env without overriding variables already exported.
-set -a
+# Select the environment. Already-exported variables are left unchanged.
+# The file is refused if its BJJ_ENV disagrees with the selection or with
+# an exported BJJ_ENV. Secrets in config/dev-local.secrets.env are loaded
+# the same way when that untracked file exists.
 # shellcheck source=/dev/null
-. ./config/dev-local.env
-set +a
-# Secrets: create this file yourself; it is git-ignored.
+. ./config/load-backend-env.sh
+bjj_load_backend_env dev-local
+# If the secrets file is absent, export BJJ_DATABASE_URL yourself.
 #   BJJ_DATABASE_URL=...   (see .env.example for the Compose URL)
-set -a
-[ -f ./config/dev-local.secrets.env ] && . ./config/dev-local.secrets.env
-set +a
 cd backend && cargo run -p bjj-backend
 ```
-
-If you sourced a file after exporting `BJJ_ENV`, re-export the intended `BJJ_ENV` last, and do not mix a file whose `BJJ_ENV` disagrees with the process.
 
 `BJJ_DATABASE_URL` for Compose is documented in `.env.example`. Those credentials are development-only.
 
 ### Cloud (dev-cloud and production)
 
-Do not copy `config/*.env` onto a host as a secret store. Inject the same keys as environment variables. `BJJ_DATABASE_URL` in those environments must include `sslmode=require`, `sslmode=verify-ca`, or `sslmode=verify-full`, and must not point at a loopback or `localhost` database. The default SQLx mode `prefer` can fall back to plaintext and is rejected.
+Do not copy `config/*.env` onto a host as a secret store. Inject the same keys as environment variables. `BJJ_DATABASE_URL` in those environments must leave SQLx with a final SSL mode of `require`, `verify-ca`, or `verify-full`. A later duplicate `sslmode`, or `ssl-mode`, that weakens TLS is rejected. The effective host must not be loopback, `localhost`, an IPv4-mapped loopback address, or a unix socket, including when `host` or `hostaddr` query parameters change the connection. In these environments the process must not set `PGHOST` or `PGHOSTADDR` when that would change the connection away from the URL. The default SQLx mode `prefer` can fall back to plaintext and is rejected. Errors name the variable and never print the URL or password.
 
 Until a real Collector endpoint exists, cloud files use `*.example` placeholder hosts. `https` OTLP endpoints are rejected until Collector topology is decided ([ADR-0004](adr/0004-backend-observability-baseline.md)).
 
@@ -55,8 +52,8 @@ Until a real Collector endpoint exists, cloud files use `*.example` placeholder 
 | Trace sampler arg | `1.0` | `1.0` | `0.2` (starting with `1.0` logs a warning and still starts) |
 | Metric export interval | `15000` ms | `60000` ms | `60000` ms |
 | OTLP export | optional; unset exports nothing; non-local hosts refused unless `BJJ_TELEMETRY_ALLOW_NON_LOCAL_EXPORT=true` | endpoint required, or `OTEL_SDK_DISABLED=true` | same as `dev-cloud` |
-| Database TLS | SQLx default (`prefer`) is allowed for the local Compose database | `sslmode=require` or stricter | same as `dev-cloud` |
-| Database host | loopback Compose port | must not be loopback or `localhost` | same as `dev-cloud` |
+| Database TLS | SQLx default (`prefer`) is allowed for the local Compose database | final SQLx SSL mode `require` or stricter | same as `dev-cloud` |
+| Database host | loopback Compose port | must not be loopback, `localhost`, IPv4-mapped loopback, or a unix socket, including query `host` / `hostaddr` | same as `dev-cloud` |
 | Secrets | untracked `config/*.secrets.env` or the shell | platform environment variables | platform environment variables |
 
 Startup logs the environment, bind address, log level (the first `RUST_LOG` directive) and sampler ratio at INFO. Secret values are never logged.
@@ -74,7 +71,7 @@ A name appears here only if configuration, Compose, the frontend, or the OpenTel
 | `BJJ_HTTP_REQUEST_TIMEOUT_SECS` | request timeout in seconds, positive integer | `30` | no |
 | `BJJ_HTTP_MAX_BODY_BYTES` | request body limit in bytes | `1048576` | no |
 | `BJJ_CORS_ALLOWED_ORIGINS` | comma-separated browser origins; empty allows none | empty | no |
-| `BJJ_DATABASE_URL` | PostgreSQL URL. Validated at startup; errors name the variable and never print the URL. Cloud environments require `sslmode=require` or stricter and a non-local host. | required | **yes** |
+| `BJJ_DATABASE_URL` | PostgreSQL URL. Validated at startup; errors name the variable and never print the URL. Cloud environments require a final SQLx SSL mode of `require` or stricter and a non-local effective host, including query `host`, `hostaddr`, and unix-socket overrides. | required | **yes** |
 | `BJJ_DATABASE_MAX_CONNECTIONS` | pool size, positive integer (pool tuning is deferred) | `5` | no |
 | `RUST_LOG` | `tracing` filter directives | per environment (table above) | no |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP/HTTP base URL. `http` only. Unset exports nothing in `dev-local`. Required in cloud unless `OTEL_SDK_DISABLED=true`. | unset | no |
@@ -96,7 +93,7 @@ The OpenTelemetry SDK also reads these directly; they are not part of `AppConfig
 | `OTEL_BSP_SCHEDULE_DELAY` | trace batch schedule delay (and other `OTEL_BSP_*` tunables) | no |
 | `OTEL_BLRP_SCHEDULE_DELAY` | log batch schedule delay (and other `OTEL_BLRP_*` tunables) | no |
 
-Unsafe combinations that fail startup (tested): `dev-local` exporting to a non-local OTLP host without the override; `dev-cloud` or `production` with neither an endpoint nor `OTEL_SDK_DISABLED=true`; `OTEL_SDK_DISABLED=true` together with an endpoint; cloud `BJJ_DATABASE_URL` without a strict `sslmode` or with a local host; env-file `BJJ_ENV` disagreeing with the process.
+Unsafe combinations that fail startup (tested): `dev-local` exporting to a non-local OTLP host without the override; `dev-cloud` or `production` with neither an endpoint nor `OTEL_SDK_DISABLED=true`; `OTEL_SDK_DISABLED=true` together with an endpoint; cloud `BJJ_DATABASE_URL` whose SQLx connection would use a weak final SSL mode, a local or unix-socket host, or a loopback `hostaddr`; cloud process `PGHOST` or `PGHOSTADDR` that would change the connection away from the URL. The local loader refuses an env file whose `BJJ_ENV` disagrees with the selected environment or the process.
 
 ### Frontend
 
@@ -132,4 +129,4 @@ Frontend settings follow the same catalog rule: add the name to `frontend/src/sh
 
 ## Secret scanning
 
-`.gitleaks.toml` extends the default Gitleaks rules and adds rules for the documented development-only database credentials. Those credentials are allowlisted only on `.env.example`, `config/dev-local.env` (if present there), the matching ADRs, and the earlier local-development files that already name them (Compose, backend README, local Grafana README). They must not appear in `config/dev-cloud.env`, `config/production.env`, or the cloud frontend env files.
+`.gitleaks.toml` extends the default Gitleaks rules and adds a rule for the documented development-only database password. Default rules stay on for every file. That password is allowlisted only on the files permitted to name it: `.env.example`, `.gitleaks.toml`, Compose files, `backend/README.md`, `observability/README.md`, and ADR-0006. It must not appear in `config/dev-cloud.env`, `config/production.env`, or the cloud frontend env files.

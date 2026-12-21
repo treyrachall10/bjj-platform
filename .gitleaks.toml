@@ -1,8 +1,9 @@
 # Secret scanning for this repository. Used by M1-11 CI; run locally with:
 #   gitleaks detect --source . --config .gitleaks.toml --no-git
-# Default Gitleaks rules stay on. The allowlist only covers the documented
-# development-only database credentials, and only on the files that are allowed
-# to name them.
+# Default Gitleaks rules stay on for every file. The only exception is the
+# documented development-only database password, and only on the files that
+# are permitted to name it. Gitleaks 8.24 applies rule allowlists; a global
+# path allowlist would skip every rule on those files and is not used.
 
 title = "BJJ Platform"
 
@@ -15,17 +16,31 @@ description = "Documented development-only PostgreSQL password; allowed only in 
 regex = '''bjj_dev_password_not_a_secret'''
 keywords = ["bjj_dev_password_not_a_secret"]
 
-[allowlist]
-description = "Documented dev-only database credentials, only on approved local files"
-paths = [
-  '''(?:^|/)\.env\.example$''',
-  '''(?:^|/)\.gitleaks\.toml$''',
-  '''(?:^|/)config/dev-local\.env$''',
-  '''(?:^|/)docs/adr/0006-local-compose-postgres\.md$''',
-  '''(?:^|/)docs/adr/0009-environment-configuration-and-secrets\.md$''',
-  # Existing local-development references from earlier slices (Compose, backend README, local Grafana).
-  '''(?:^|/)compose/db\.yaml$''',
-  '''(?:^|/)compose/observability\.yaml$''',
-  '''(?:^|/)backend/README\.md$''',
-  '''(?:^|/)observability/README\.md$''',
-]
+  [[rules.allowlists]]
+  description = "Documented development-only database password on permitted local files"
+  condition = "AND"
+  regexTarget = "match"
+  regexes = ['''bjj_dev_password_not_a_secret''']
+  paths = [
+    '''(?:^|/)\.env\.example$''',
+    '''(?:^|/)\.gitleaks\.toml$''',
+    '''(?:^|/)compose/db\.yaml$''',
+    '''(?:^|/)compose/observability\.yaml$''',
+    '''(?:^|/)backend/README\.md$''',
+    '''(?:^|/)observability/README\.md$''',
+    '''(?:^|/)docs/adr/0006-local-compose-postgres\.md$''',
+  ]
+
+# Default curl-auth-user also matches the documented Grafana login in the local
+# observability README. Allow only that password, and only on that file.
+[[rules]]
+id = "curl-auth-user"
+
+  [[rules.allowlists]]
+  description = "Documented development-only Grafana password on the local observability README"
+  condition = "AND"
+  regexTarget = "match"
+  regexes = ['''bjj_dev_password_not_a_secret''']
+  paths = [
+    '''(?:^|/)observability/README\.md$''',
+  ]

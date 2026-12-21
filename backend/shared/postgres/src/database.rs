@@ -66,6 +66,47 @@ impl DatabaseUrl {
             .disable_statement_logging();
         Ok(Self { options })
     }
+
+    /// Host SQLx will use after applying URL authority and `host` query overrides.
+    pub fn host(&self) -> &str {
+        self.options.get_host()
+    }
+
+    /// Address SQLx will connect to when `hostaddr` (URL or `PGHOSTADDR`) is set.
+    ///
+    /// `PgConnectOptions` has no public hostaddr getter. The rebuilt URL includes the
+    /// effective value; only that address is returned, never the URL or password.
+    pub fn hostaddr(&self) -> Option<std::net::IpAddr> {
+        self.options
+            .to_url_lossy()
+            .query_pairs()
+            .find(|(key, _)| key == "hostaddr")
+            .and_then(|(_, value)| value.parse().ok())
+    }
+
+    /// Unix-socket directory, if SQLx will connect through a socket rather than TCP.
+    ///
+    /// SQLx also treats a host that starts with `/` as a socket even when this is `None`.
+    pub fn socket(&self) -> Option<&std::path::Path> {
+        self.options
+            .get_socket()
+            .map(std::path::PathBuf::as_path)
+            .or_else(|| {
+                self.host()
+                    .starts_with('/')
+                    .then_some(std::path::Path::new(self.host()))
+            })
+    }
+
+    /// True when the final SQLx SSL mode refuses a plaintext fallback.
+    pub fn ssl_mode_requires_tls(&self) -> bool {
+        matches!(
+            self.options.get_ssl_mode(),
+            sqlx::postgres::PgSslMode::Require
+                | sqlx::postgres::PgSslMode::VerifyCa
+                | sqlx::postgres::PgSslMode::VerifyFull
+        )
+    }
 }
 
 impl std::fmt::Debug for DatabaseUrl {

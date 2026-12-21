@@ -1,16 +1,15 @@
 use std::net::IpAddr;
 
 use bjj_postgres::DatabaseUrl;
-use url::{Host, Url};
+use url::Url;
 
 use super::{Environment, Reader, Secret};
 
 const URL_KEY: &str = "BJJ_DATABASE_URL";
 const MAX_CONNECTIONS_KEY: &str = "BJJ_DATABASE_MAX_CONNECTIONS";
+const PGHOST_KEY: &str = "PGHOST";
+const PGHOSTADDR_KEY: &str = "PGHOSTADDR";
 const DEFAULT_MAX_CONNECTIONS: u32 = 5;
-/// libpq modes that refuse a plaintext fallback. `prefer` (the SQLx default) and weaker modes
-/// may still connect without TLS.
-const CLOUD_SSL_MODES: [&str; 3] = ["require", "verify-ca", "verify-full"];
 
 /// PostgreSQL settings. The URL carries the password, so it is a [`Secret`], and it is parsed
 /// here so the pool can be opened later without a failure path.
@@ -31,7 +30,7 @@ impl DatabaseConfig {
             Some(raw) => match DatabaseUrl::parse(&raw) {
                 Ok(url) => {
                     if let Some(environment) = environment {
-                        validate_cloud_url(reader, environment, &raw);
+                        validate_cloud_url(reader, environment, &raw, &url);
                     }
                     Some(url)
                 }
@@ -52,13 +51,19 @@ impl DatabaseConfig {
     }
 }
 
-/// In dev-cloud and production the URL must require TLS and must not point at a local database.
-/// Messages name the variable and the rule; they never include any part of the URL.
-fn validate_cloud_url(reader: &mut Reader<'_>, environment: Environment, raw: &str) {
+/// In dev-cloud and production the connection SQLx will open must require TLS and must not
+/// target a local database. Messages name the variable and the rule; they never include any
+/// part of the URL.
+fn validate_cloud_url(
+    reader: &mut Reader<'_>,
+    environment: Environment,
+    raw: &str,
+    url: &DatabaseUrl,
+) {
     if environment == Environment::DevLocal {
         return;
     }
-    if !cloud_ssl_mode_is_strict(raw) {
+    if !url.ssl_mode_requires_tls() {
         reader.fail(
             URL_KEY,
             &format!(
@@ -66,82 +71,134 @@ fn validate_cloud_url(reader: &mut Reader<'_>, environment: Environment, raw: &s
             ),
         );
     }
-    if cloud_host_is_local(raw) {
+    if url.socket().is_some()
+        || host_is_local(url.host())
+        || url.hostaddr().is_some_and(ip_is_local)
+    {
         reader.fail(
             URL_KEY,
-            &format!("in {environment} must not point at a local or loopback database host"),
+            &format!(
+                "in {environment} must not point at a local, loopback, or unix-socket database host"
+            ),
+        );
+    }
+
+    // SQLx 0.9.1 starts from process PGHOST / PGHOSTADDR and lets the URL override them.
+    // A set value that the URL does not override changes the connection away from the URL.
+    if reader.get(PGHOST_KEY).is_some() && !url_specifies_host(raw) {
+        reader.fail(
+            PGHOST_KEY,
+            &format!("in {environment} must not change the database host away from {URL_KEY}"),
+        );
+    }
+    if reader.get(PGHOSTADDR_KEY).is_some() && !url_specifies_hostaddr(raw) {
+        reader.fail(
+            PGHOSTADDR_KEY,
+            &format!("in {environment} must not change the database address away from {URL_KEY}"),
         );
     }
 }
 
-fn cloud_ssl_mode_is_strict(raw: &str) -> bool {
-    let Some(mode) = query_param(raw, "sslmode") else {
-        return false;
-    };
-    CLOUD_SSL_MODES
-        .iter()
-        .any(|allowed| mode.eq_ignore_ascii_case(allowed))
+fn host_is_local(host: &str) -> bool {
+    let host = host
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || host.starts_with('/')
+        || host.parse::<IpAddr>().is_ok_and(ip_is_local)
 }
 
-fn cloud_host_is_local(raw: &str) -> bool {
-    let Ok(url) = Url::parse(raw) else {
-        return false;
-    };
-    match url.host() {
-        Some(Host::Domain(domain)) => {
-            let host = domain.trim_end_matches('.').to_ascii_lowercase();
-            host == "localhost"
-                || host.ends_with(".localhost")
-                || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+fn ip_is_local(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback(),
+        IpAddr::V6(v6) => {
+            v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
         }
-        Some(Host::Ipv4(ip)) => IpAddr::V4(ip).is_loopback(),
-        Some(Host::Ipv6(ip)) => IpAddr::V6(ip).is_loopback(),
-        None => false,
     }
 }
 
-fn query_param(raw: &str, name: &str) -> Option<String> {
-    let url = Url::parse(raw).ok()?;
-    url.query_pairs()
-        .find(|(key, _)| key.eq_ignore_ascii_case(name))
-        .map(|(_, value)| value.into_owned())
+fn url_specifies_host(raw: &str) -> bool {
+    let Ok(url) = Url::parse(raw) else {
+        return false;
+    };
+    url.host().is_some() || last_query_value(&url, "host").is_some()
+}
+
+fn url_specifies_hostaddr(raw: &str) -> bool {
+    Url::parse(raw)
+        .ok()
+        .is_some_and(|url| last_query_value(&url, "hostaddr").is_some())
+}
+
+fn last_query_value(url: &Url, name: &str) -> Option<String> {
+    let mut last = None;
+    for (key, value) in url.query_pairs() {
+        if key.eq_ignore_ascii_case(name) {
+            last = Some(value.into_owned());
+        }
+    }
+    last
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{cloud_host_is_local, cloud_ssl_mode_is_strict};
+    use bjj_postgres::DatabaseUrl;
+
+    use super::{host_is_local, ip_is_local};
 
     #[test]
-    fn strict_ssl_modes_are_accepted() {
-        for mode in ["require", "VERIFY-CA", "verify-full"] {
-            let url = format!("postgres://u:p@db.example.internal:5432/bjj?sslmode={mode}");
-            assert!(cloud_ssl_mode_is_strict(&url), "{mode}");
+    fn sqlx_final_ssl_mode_requires_tls_only_for_strict_modes() {
+        for mode in ["require", "verify-ca", "verify-full"] {
+            let url = DatabaseUrl::parse(&format!(
+                "postgres://u:p@db.example.internal:5432/bjj?sslmode={mode}"
+            ))
+            .unwrap();
+            assert!(url.ssl_mode_requires_tls(), "{mode}");
         }
-    }
-
-    #[test]
-    fn missing_or_weak_ssl_modes_are_rejected() {
         for url in [
             "postgres://u:p@db.example.internal:5432/bjj",
             "postgres://u:p@db.example.internal:5432/bjj?sslmode=prefer",
-            "postgres://u:p@db.example.internal:5432/bjj?sslmode=allow",
-            "postgres://u:p@db.example.internal:5432/bjj?sslmode=disable",
+            "postgres://u:p@db.example.internal:5432/bjj?sslmode=require&sslmode=disable",
+            "postgres://u:p@db.example.internal:5432/bjj?sslmode=require&ssl-mode=disable",
         ] {
-            assert!(!cloud_ssl_mode_is_strict(url), "{url}");
+            assert!(
+                !DatabaseUrl::parse(url).unwrap().ssl_mode_requires_tls(),
+                "{url}"
+            );
         }
     }
 
     #[test]
-    fn loopback_and_localhost_are_local_hosts() {
-        for url in [
-            "postgres://u:p@127.0.0.1:5432/bjj",
-            "postgres://u:p@localhost:5432/bjj",
-            "postgres://u:p@[::1]:5432/bjj",
-        ] {
-            assert!(cloud_host_is_local(url), "{url}");
-        }
-        assert!(!cloud_host_is_local(
-            "postgres://u:p@db.example.internal:5432/bjj?sslmode=require"
-        ));
+    fn sqlx_effective_host_covers_query_overrides_socket_and_mapped_loopback() {
+        let query_host = DatabaseUrl::parse(
+            "postgres://u:p@db.example.internal:5432/bjj?sslmode=require&host=127.0.0.1",
+        )
+        .unwrap();
+        assert!(host_is_local(query_host.host()), "{}", query_host.host());
+
+        let hostaddr = DatabaseUrl::parse(
+            "postgres://u:p@db.example.internal:5432/bjj?sslmode=require&hostaddr=127.0.0.1",
+        )
+        .unwrap();
+        assert_eq!(
+            hostaddr.hostaddr(),
+            Some("127.0.0.1".parse().unwrap()),
+            "{:?}",
+            hostaddr.hostaddr()
+        );
+
+        let socket = DatabaseUrl::parse(
+            "postgres://u:p@db.example.internal:5432/bjj?sslmode=require&host=/var/run/postgresql",
+        )
+        .unwrap();
+        assert!(socket.socket().is_some(), "{}", socket.host());
+
+        assert!(host_is_local("::ffff:127.0.0.1"));
+        assert!(ip_is_local("::ffff:127.0.0.1".parse().unwrap()));
+        assert!(!host_is_local("db.example.internal"));
     }
 }
