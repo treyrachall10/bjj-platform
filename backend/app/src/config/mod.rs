@@ -96,7 +96,7 @@ impl AppConfig {
         let environment = reader.required_environment();
         let log_filter = reader.log_filter(environment);
         let http = HttpConfig::load(&mut reader);
-        let database = DatabaseConfig::load(&mut reader);
+        let database = DatabaseConfig::load(&mut reader, environment);
         let telemetry =
             environment.map(|environment| telemetry::load(&mut reader, environment, &log_filter));
 
@@ -205,6 +205,8 @@ mod tests {
     use super::*;
 
     const DATABASE_URL: &str = "postgres://bjj_test:test-password-123@db.example.internal:5432/bjj";
+    const CLOUD_DATABASE_URL: &str =
+        "postgres://bjj_test:test-password-123@db.example.internal:5432/bjj?sslmode=require";
 
     /// Loads `vars` plus a valid `BJJ_DATABASE_URL` unless `vars` sets one.
     fn load(vars: &[(&str, &str)]) -> Result<AppConfig, ConfigError> {
@@ -212,8 +214,18 @@ mod tests {
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect();
+        let cloud = matches!(
+            vars.get("BJJ_ENV").map(String::as_str),
+            Some("dev-cloud" | "production")
+        );
         vars.entry("BJJ_DATABASE_URL".to_owned())
-            .or_insert_with(|| DATABASE_URL.to_owned());
+            .or_insert_with(|| {
+                if cloud {
+                    CLOUD_DATABASE_URL.to_owned()
+                } else {
+                    DATABASE_URL.to_owned()
+                }
+            });
         AppConfig::from_lookup(|key| vars.get(key).cloned())
     }
 
@@ -335,6 +347,169 @@ mod tests {
         assert!(message.contains("BJJ_DATABASE_URL"), "{message}");
         for part in ["leaky", "hunter2", "not-a-port"] {
             assert!(!message.contains(part), "{message} leaks {part}");
+        }
+    }
+
+    #[test]
+    fn cloud_database_url_requires_strict_sslmode_without_echoing_the_url() {
+        for environment in ["dev-cloud", "production"] {
+            let error = load(&[
+                ("BJJ_ENV", environment),
+                ("OTEL_SDK_DISABLED", "true"),
+                ("BJJ_DATABASE_URL", DATABASE_URL),
+            ])
+            .unwrap_err();
+            let message = error.to_string();
+            assert!(message.contains("BJJ_DATABASE_URL"), "{message}");
+            assert!(message.contains("sslmode=require"), "{message}");
+            assert!(!message.contains("test-password-123"), "{message}");
+            assert!(!message.contains("db.example.internal"), "{message}");
+        }
+
+        for mode in ["require", "verify-ca", "verify-full"] {
+            let url = format!("{DATABASE_URL}?sslmode={mode}");
+            load(&[
+                ("BJJ_ENV", "production"),
+                ("OTEL_SDK_DISABLED", "true"),
+                ("BJJ_DATABASE_URL", &url),
+            ])
+            .unwrap_or_else(|error| panic!("{mode}: {error}"));
+        }
+    }
+
+    #[test]
+    fn cloud_database_url_must_not_point_at_a_local_host() {
+        let error = load(&[
+            ("BJJ_ENV", "production"),
+            ("OTEL_SDK_DISABLED", "true"),
+            (
+                "BJJ_DATABASE_URL",
+                "postgres://nobody:not-a-password@127.0.0.1:5432/bjj?sslmode=require",
+            ),
+        ])
+        .unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("BJJ_DATABASE_URL"), "{message}");
+        assert!(!message.contains("127.0.0.1"), "{message}");
+        assert!(!message.contains("not-a-password"), "{message}");
+    }
+
+    #[test]
+    fn cloud_database_url_rejects_the_connection_sqlx_would_open() {
+        let rejected = [
+            "postgres://nobody:not-a-password@db.example.internal:5432/bjj?sslmode=require&host=127.0.0.1",
+            "postgres://nobody:not-a-password@db.example.internal:5432/bjj?sslmode=require&hostaddr=127.0.0.1",
+            "postgres://nobody:not-a-password@db.example.internal:5432/bjj?sslmode=require&host=/var/run/postgresql",
+            "postgres://nobody:not-a-password@db.example.internal:5432/bjj?sslmode=require&sslmode=disable",
+            "postgres://nobody:not-a-password@db.example.internal:5432/bjj?sslmode=require&ssl-mode=disable",
+            "postgres://nobody:not-a-password@[::ffff:127.0.0.1]:5432/bjj?sslmode=require",
+            "postgres://nobody:not-a-password@db.example.internal:5432/bjj?sslmode=require&hostaddr=::ffff:127.0.0.1",
+        ];
+        for environment in ["dev-cloud", "production"] {
+            for url in rejected {
+                let error = load(&[
+                    ("BJJ_ENV", environment),
+                    ("OTEL_SDK_DISABLED", "true"),
+                    ("BJJ_DATABASE_URL", url),
+                ])
+                .unwrap_err();
+                let message = error.to_string();
+                assert!(
+                    message.contains("BJJ_DATABASE_URL"),
+                    "{environment} {message}"
+                );
+                for leak in [
+                    "not-a-password",
+                    "127.0.0.1",
+                    "db.example.internal",
+                    "/var/run/postgresql",
+                    "::ffff:127.0.0.1",
+                ] {
+                    assert!(!message.contains(leak), "{message} leaks {leak}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cloud_refuses_pghost_and_pghostaddr_when_they_would_override_the_url() {
+        let error = load(&[
+            ("BJJ_ENV", "production"),
+            ("OTEL_SDK_DISABLED", "true"),
+            ("BJJ_DATABASE_URL", CLOUD_DATABASE_URL),
+            ("PGHOSTADDR", "203.0.113.10"),
+        ])
+        .unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("PGHOSTADDR"), "{message}");
+        assert!(!message.contains("203.0.113.10"), "{message}");
+        assert!(!message.contains("test-password-123"), "{message}");
+
+        let error = load(&[
+            ("BJJ_ENV", "dev-cloud"),
+            ("OTEL_SDK_DISABLED", "true"),
+            (
+                "BJJ_DATABASE_URL",
+                "postgres:///bjj?sslmode=require&host=db.example.internal",
+            ),
+            ("PGHOST", "127.0.0.1"),
+        ]);
+        // Query host names the connection host, so PGHOST does not change it.
+        error.unwrap_or_else(|error| panic!("{error}"));
+
+        let error = load(&[
+            ("BJJ_ENV", "production"),
+            ("OTEL_SDK_DISABLED", "true"),
+            ("BJJ_DATABASE_URL", "postgres:///bjj?sslmode=require"),
+            ("PGHOST", "db.example.internal"),
+        ])
+        .unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("PGHOST"), "{message}");
+        assert!(!message.contains("db.example.internal"), "{message}");
+        assert!(!message.contains("not-a-password"), "{message}");
+    }
+
+    #[test]
+    fn cloud_refuses_pg_env_when_sqlx_ignores_a_case_variant_query_key() {
+        for (environment, url, key, value) in [
+            (
+                "production",
+                "postgres://nobody:not-a-password@db.example.internal:5432/bjj?sslmode=require&HOSTADDR=203.0.113.50",
+                "PGHOSTADDR",
+                "198.51.100.10",
+            ),
+            (
+                "dev-cloud",
+                "postgres://nobody:not-a-password@db.example.internal:5432/bjj?sslmode=require&Hostaddr=203.0.113.50",
+                "PGHOSTADDR",
+                "198.51.100.10",
+            ),
+            (
+                "production",
+                "postgres:///bjj?sslmode=require&HOST=db.example.internal",
+                "PGHOST",
+                "203.0.113.9",
+            ),
+        ] {
+            let error = load(&[
+                ("BJJ_ENV", environment),
+                ("OTEL_SDK_DISABLED", "true"),
+                ("BJJ_DATABASE_URL", url),
+                (key, value),
+            ])
+            .unwrap_err();
+            let message = error.to_string();
+            assert!(message.contains(key), "{environment} {message}");
+            for leak in [
+                "not-a-password",
+                "db.example.internal",
+                "203.0.113.50",
+                "203.0.113.9",
+                "198.51.100.10",
+            ] {
+                assert!(!message.contains(leak), "{message} leaks {leak}");
+            }
         }
     }
 
