@@ -224,6 +224,8 @@ mod tests {
     use crate::config::{AppConfig, ConfigError};
 
     const DATABASE_URL: &str = "postgres://bjj_test:test-password-123@db.example.internal:5432/bjj";
+    const CLOUD_DATABASE_URL: &str =
+        "postgres://bjj_test:test-password-123@db.example.internal:5432/bjj?sslmode=require";
 
     /// Loads `vars` plus a valid `BJJ_DATABASE_URL` unless `vars` sets one.
     fn load(vars: &[(&str, &str)]) -> Result<AppConfig, ConfigError> {
@@ -231,8 +233,18 @@ mod tests {
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect();
+        let cloud = matches!(
+            vars.get("BJJ_ENV").map(String::as_str),
+            Some("dev-cloud" | "production")
+        );
         vars.entry("BJJ_DATABASE_URL".to_owned())
-            .or_insert_with(|| DATABASE_URL.to_owned());
+            .or_insert_with(|| {
+                if cloud {
+                    CLOUD_DATABASE_URL.to_owned()
+                } else {
+                    DATABASE_URL.to_owned()
+                }
+            });
         AppConfig::from_lookup(|key| vars.get(key).cloned())
     }
 

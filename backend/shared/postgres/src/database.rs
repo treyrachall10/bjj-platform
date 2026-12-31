@@ -1,12 +1,19 @@
 //! The connection pool and the readiness ping.
 
-use std::{str::FromStr, sync::Arc, time::Duration};
+use std::{
+    net::IpAddr,
+    path::{Path, PathBuf},
+    str::FromStr,
+    sync::Arc,
+    time::Duration,
+};
 
 use opentelemetry::metrics::Meter;
 use sqlx::{
     ConnectOptions, PgPool,
     postgres::{PgConnectOptions, PgPoolOptions},
 };
+use url::Url;
 
 use crate::telemetry::Instruments;
 
@@ -66,6 +73,173 @@ impl DatabaseUrl {
             .disable_statement_logging();
         Ok(Self { options })
     }
+
+    /// Host SQLx will use after applying URL authority and `host` query overrides.
+    pub fn host(&self) -> &str {
+        self.options.get_host()
+    }
+
+    /// Address SQLx will connect to when `hostaddr` (URL or `PGHOSTADDR`) is set.
+    ///
+    /// `PgConnectOptions` has no public hostaddr getter. The rebuilt URL includes the
+    /// effective value; only that address is returned, never the URL or password.
+    pub fn hostaddr(&self) -> Option<std::net::IpAddr> {
+        self.options
+            .to_url_lossy()
+            .query_pairs()
+            .find(|(key, _)| key == "hostaddr")
+            .and_then(|(_, value)| value.parse().ok())
+    }
+
+    /// Unix-socket directory, if SQLx will connect through a socket rather than TCP.
+    ///
+    /// SQLx also treats a host that starts with `/` as a socket even when this is `None`.
+    pub fn socket(&self) -> Option<&std::path::Path> {
+        self.options
+            .get_socket()
+            .map(std::path::PathBuf::as_path)
+            .or_else(|| {
+                self.host()
+                    .starts_with('/')
+                    .then_some(std::path::Path::new(self.host()))
+            })
+    }
+
+    /// True when the final SQLx SSL mode refuses a plaintext fallback.
+    pub fn ssl_mode_requires_tls(&self) -> bool {
+        matches!(
+            self.options.get_ssl_mode(),
+            sqlx::postgres::PgSslMode::Require
+                | sqlx::postgres::PgSslMode::VerifyCa
+                | sqlx::postgres::PgSslMode::VerifyFull
+        )
+    }
+
+    /// Connection SQLx 0.9.1 opens from the URL alone, ignoring `PGHOST` and `PGHOSTADDR`.
+    pub fn url_only_target(url: &str) -> Result<SqlxTarget, InvalidDatabaseUrl> {
+        sqlx_target(url, None, None)
+    }
+
+    /// Connection SQLx 0.9.1 opens from the URL plus the given process `PGHOST` / `PGHOSTADDR`.
+    ///
+    /// SQLx applies only the exact query keys `host` and `hostaddr`. Other casings are ignored,
+    /// so a process value still fills those fields.
+    pub fn target_with_pg_env(
+        url: &str,
+        pghost: Option<&str>,
+        pghostaddr: Option<&str>,
+    ) -> Result<SqlxTarget, InvalidDatabaseUrl> {
+        sqlx_target(url, pghost, pghostaddr)
+    }
+}
+
+/// Host, unix socket, and `hostaddr` SQLx will use for one connection.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SqlxTarget {
+    host: String,
+    socket: Option<PathBuf>,
+    hostaddr: Option<IpAddr>,
+}
+
+impl SqlxTarget {
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    pub fn socket(&self) -> Option<&Path> {
+        self.socket.as_deref().or_else(|| {
+            self.host
+                .starts_with('/')
+                .then_some(Path::new(self.host.as_str()))
+        })
+    }
+
+    pub fn hostaddr(&self) -> Option<IpAddr> {
+        self.hostaddr
+    }
+}
+
+/// Mirrors SQLx 0.9.1 `parse_from_url` host handling, with the process `PGHOST` /
+/// `PGHOSTADDR` supplied by the caller so configuration tests do not depend on the
+/// ambient process environment.
+fn sqlx_target(
+    raw: &str,
+    pghost: Option<&str>,
+    pghostaddr: Option<&str>,
+) -> Result<SqlxTarget, InvalidDatabaseUrl> {
+    // Reject URLs SQLx itself would reject. The parsed options are not reused: `from_str`
+    // reads the ambient process environment, which configuration tests do not set.
+    let _ = PgConnectOptions::from_str(raw).map_err(|_| InvalidDatabaseUrl)?;
+    let parsed = Url::parse(raw).map_err(|_| InvalidDatabaseUrl)?;
+
+    let port = PgConnectOptions::new_without_pgpass().get_port();
+    let mut host = pghost
+        .map(str::to_owned)
+        .unwrap_or_else(|| sqlx_default_host(port));
+    let mut socket = None;
+    // SQLx ignores a process `PGHOSTADDR` that is not an IP address.
+    let mut hostaddr = pghostaddr.and_then(|value| value.parse().ok());
+
+    if let Some(authority_host) = parsed.host_str() {
+        let decoded = percent_decode(authority_host)?;
+        if decoded.starts_with('/') {
+            socket = Some(PathBuf::from(decoded));
+        } else {
+            host = authority_host.to_owned();
+        }
+    }
+
+    for (key, value) in parsed.query_pairs() {
+        match key.as_ref() {
+            "host" => {
+                if value.starts_with('/') {
+                    socket = Some(PathBuf::from(value.as_ref()));
+                } else {
+                    host = value.into_owned();
+                }
+            }
+            "hostaddr" => {
+                hostaddr = Some(value.parse().map_err(|_| InvalidDatabaseUrl)?);
+            }
+            _ => {}
+        }
+    }
+
+    Ok(SqlxTarget {
+        host,
+        socket,
+        hostaddr,
+    })
+}
+
+/// Same fallback order as SQLx 0.9.1 `default_host`.
+fn sqlx_default_host(port: u16) -> String {
+    let socket = format!(".s.PGSQL.{port}");
+    for candidate in ["/var/run/postgresql", "/private/tmp", "/tmp"] {
+        if Path::new(candidate).join(&socket).exists() {
+            return candidate.to_owned();
+        }
+    }
+    "localhost".to_owned()
+}
+
+fn percent_decode(value: &str) -> Result<String, InvalidDatabaseUrl> {
+    let bytes = value.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            let hex = bytes.get(index + 1..index + 3).ok_or(InvalidDatabaseUrl)?;
+            let text = std::str::from_utf8(hex).map_err(|_| InvalidDatabaseUrl)?;
+            let byte = u8::from_str_radix(text, 16).map_err(|_| InvalidDatabaseUrl)?;
+            decoded.push(byte);
+            index += 3;
+        } else {
+            decoded.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8(decoded).map_err(|_| InvalidDatabaseUrl)
 }
 
 impl std::fmt::Debug for DatabaseUrl {
