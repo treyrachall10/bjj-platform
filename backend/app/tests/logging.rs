@@ -9,6 +9,8 @@ use std::time::Duration;
 use support::Backend;
 
 const UNREACHABLE_DATABASE_URL: &str = "postgres://nobody:not-a-password@127.0.0.1:1/nodb";
+const CLOUD_DATABASE_URL: &str =
+    "postgres://nobody:not-a-password@db.example.internal:5432/nodb?sslmode=require";
 
 async fn run(env: &[(&str, &str)]) -> Vec<String> {
     let backend = Backend::start(env);
@@ -23,7 +25,7 @@ async fn run(env: &[(&str, &str)]) -> Vec<String> {
 async fn production_logs_are_plain_json_lines() {
     let output = run(&[
         ("BJJ_ENV", "production"),
-        ("BJJ_DATABASE_URL", UNREACHABLE_DATABASE_URL),
+        ("BJJ_DATABASE_URL", CLOUD_DATABASE_URL),
         ("OTEL_SDK_DISABLED", "true"),
     ])
     .await;
@@ -49,7 +51,7 @@ async fn production_logs_are_plain_json_lines() {
 async fn dev_cloud_logs_are_json_lines_too() {
     let output = run(&[
         ("BJJ_ENV", "dev-cloud"),
-        ("BJJ_DATABASE_URL", UNREACHABLE_DATABASE_URL),
+        ("BJJ_DATABASE_URL", CLOUD_DATABASE_URL),
         ("OTEL_SDK_DISABLED", "true"),
     ])
     .await;
