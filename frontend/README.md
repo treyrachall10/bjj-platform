@@ -49,5 +49,7 @@ Variables already set in the real environment take precedence over the file, so 
 | `npm run build`, `npm start` | Same, using only variables already in the environment (for hosting platforms) |
 | `npm run lint` | ESLint |
 | `npm run typecheck` | Generates Next.js route types and runs `tsc --noEmit` (independent of the environment values) |
+| `npm test` | Vitest unit tests |
+| `npm run test:e2e` | Playwright smoke test against the dev-local server |
 
 The backend must list the frontend origin (for example `http://localhost:3000`) in `BJJ_CORS_ALLOWED_ORIGINS` for the browser check to succeed.

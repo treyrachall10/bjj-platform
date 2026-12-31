@@ -6,11 +6,7 @@ mod support;
 
 use std::time::{Duration, Instant};
 
-use opentelemetry_proto::tonic::{
-    common::v1::{KeyValue, any_value::Value},
-    metrics::v1::metric::Data,
-};
-use support::{Backend, Receiver};
+use support::{Backend, Receiver, string_attribute};
 
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -36,23 +32,15 @@ fn start(env: &[(String, String)]) -> Backend {
     Backend::start(&env)
 }
 
-fn string_attribute(attributes: &[KeyValue], key: &str) -> Option<String> {
-    attributes.iter().find(|kv| kv.key == key).and_then(|kv| {
-        match kv.value.as_ref()?.value.as_ref()? {
-            Value::StringValue(text) => Some(text.clone()),
-            Value::IntValue(number) => Some(number.to_string()),
-            _ => None,
-        }
-    })
-}
-
 struct Histogram {
     unit: String,
     bounds: Vec<f64>,
-    points: Vec<(Vec<KeyValue>, u64)>,
+    points: Vec<(Vec<opentelemetry_proto::tonic::common::v1::KeyValue>, u64)>,
 }
 
 fn request_histogram(receiver: &Receiver) -> Option<Histogram> {
+    use opentelemetry_proto::tonic::metrics::v1::metric::Data;
+
     receiver
         .metric_requests()
         .into_iter()
@@ -68,11 +56,7 @@ fn request_histogram(receiver: &Receiver) -> Option<Histogram> {
                     .first()
                     .map(|point| point.explicit_bounds.clone())
                     .unwrap_or_default(),
-                points: histogram
-                    .data_points
-                    .into_iter()
-                    .map(|point| (point.attributes, point.count))
-                    .collect(),
+                points: receiver.histogram_points("http.server.request.duration"),
             }),
             _ => None,
         })
@@ -133,6 +117,17 @@ async fn one_request_yields_a_metric_a_log_record_and_a_trace_that_correlate() {
     assert!(
         routes.contains(&("unmatched".into(), "404".into(), 1)),
         "{routes:?}"
+    );
+    assert!(
+        receiver.metric_has_attributes(
+            "http.server.request.duration",
+            &[
+                ("http.request.method", "GET"),
+                ("http.route", "/api/v1/health/live"),
+                ("http.response.status_code", "200"),
+            ],
+        ),
+        "request histogram is missing the live-route attributes"
     );
 
     // Resource attributes on every signal.

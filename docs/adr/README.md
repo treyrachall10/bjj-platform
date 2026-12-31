@@ -24,3 +24,4 @@ An ADR records one significant architectural or engineering decision, the contex
 | [0007](0007-local-observability-stack.md) | Optional local observability stack (Collector, Grafana, Loki, Prometheus, Tempo) | Accepted |
 | [0008](0008-frontend-foundation.md) | Frontend foundation | Accepted |
 | [0009](0009-environment-configuration-and-secrets.md) | Environment configuration conventions and secrets hygiene | Accepted |
+| [0010](0010-testing-foundation.md) | Testing foundation | Accepted |

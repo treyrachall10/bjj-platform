@@ -14,11 +14,12 @@ use tokio::time::timeout;
 
 macro_rules! fixture {
     ($max:expr) => {{
-        let Some(url) = database_url() else { return };
+        let url = database_url().expect("BJJ_DATABASE_URL");
         Fixture::new(&url, $max).await
     }};
 }
 
+#[cfg_attr(bjj_skip_db_tests, ignore = "BJJ_DATABASE_URL is not set")]
 #[tokio::test]
 async fn commit_persists() {
     let f = fixture!(5);
@@ -38,6 +39,7 @@ async fn commit_persists() {
     f.drop_schemas(&[schema]).await;
 }
 
+#[cfg_attr(bjj_skip_db_tests, ignore = "BJJ_DATABASE_URL is not set")]
 #[tokio::test]
 async fn error_return_rolls_back() {
     let f = fixture!(5);
@@ -56,6 +58,7 @@ async fn error_return_rolls_back() {
     f.drop_schemas(&[schema]).await;
 }
 
+#[cfg_attr(bjj_skip_db_tests, ignore = "BJJ_DATABASE_URL is not set")]
 #[tokio::test]
 async fn explicit_owner_rollback_rolls_back() {
     let f = fixture!(5);
@@ -70,6 +73,7 @@ async fn explicit_owner_rollback_rolls_back() {
     f.drop_schemas(&[schema]).await;
 }
 
+#[cfg_attr(bjj_skip_db_tests, ignore = "BJJ_DATABASE_URL is not set")]
 #[tokio::test]
 async fn participant_uses_the_owners_transaction_and_commits_nothing() {
     let f = fixture!(1); // one connection: a second transaction could not even start
@@ -97,6 +101,7 @@ async fn participant_uses_the_owners_transaction_and_commits_nothing() {
     f.drop_schemas(&[schema]).await;
 }
 
+#[cfg_attr(bjj_skip_db_tests, ignore = "BJJ_DATABASE_URL is not set")]
 #[tokio::test]
 async fn owner_failure_rolls_back_the_participants_writes() {
     let f = fixture!(5);
@@ -113,6 +118,7 @@ async fn owner_failure_rolls_back_the_participants_writes() {
     f.drop_schemas(&[schema]).await;
 }
 
+#[cfg_attr(bjj_skip_db_tests, ignore = "BJJ_DATABASE_URL is not set")]
 #[tokio::test]
 async fn swallowed_participant_failure_still_rolls_back() {
     let f = fixture!(5);
@@ -137,6 +143,7 @@ async fn swallowed_participant_failure_still_rolls_back() {
     f.drop_schemas(&[schema]).await;
 }
 
+#[cfg_attr(bjj_skip_db_tests, ignore = "BJJ_DATABASE_URL is not set")]
 #[tokio::test]
 async fn two_modules_in_two_schemas_commit_atomically() {
     let f = fixture!(5);
@@ -181,6 +188,7 @@ async fn two_modules_in_two_schemas_commit_atomically() {
     f.drop_schemas(&[gym_schema, account_schema]).await;
 }
 
+#[cfg_attr(bjj_skip_db_tests, ignore = "BJJ_DATABASE_URL is not set")]
 #[tokio::test]
 async fn failed_commit_is_reported_and_nothing_persists() {
     let f = fixture!(5);
@@ -198,6 +206,7 @@ async fn failed_commit_is_reported_and_nothing_persists() {
     f.drop_schemas(&[schema]).await;
 }
 
+#[cfg_attr(bjj_skip_db_tests, ignore = "BJJ_DATABASE_URL is not set")]
 #[tokio::test]
 async fn a_repository_given_a_foreign_context_reports_it() {
     let f = fixture!(1);
@@ -225,6 +234,7 @@ async fn a_repository_given_a_foreign_context_reports_it() {
 // of one connection, so a leaked transaction or a poisoned connection would hang or fail the
 // follow-up work.
 
+#[cfg_attr(bjj_skip_db_tests, ignore = "BJJ_DATABASE_URL is not set")]
 #[tokio::test]
 async fn owner_cancelled_mid_statement_leaves_nothing_and_the_pool_usable() {
     let f = fixture!(1);
@@ -257,6 +267,7 @@ async fn owner_cancelled_mid_statement_leaves_nothing_and_the_pool_usable() {
     f.drop_schemas(&[schema]).await;
 }
 
+#[cfg_attr(bjj_skip_db_tests, ignore = "BJJ_DATABASE_URL is not set")]
 #[tokio::test]
 async fn begin_cancelled_while_waiting_for_a_connection_leaves_the_pool_usable() {
     let f = fixture!(1);
@@ -269,6 +280,7 @@ async fn begin_cancelled_while_waiting_for_a_connection_leaves_the_pool_usable()
     f.uow.begin(None).await.unwrap().rollback().await.unwrap();
 }
 
+#[cfg_attr(bjj_skip_db_tests, ignore = "BJJ_DATABASE_URL is not set")]
 #[tokio::test]
 async fn participant_cancelled_while_the_owner_continues_dooms_the_transaction() {
     let f = fixture!(1);
@@ -294,6 +306,7 @@ async fn participant_cancelled_while_the_owner_continues_dooms_the_transaction()
     f.drop_schemas(&[schema]).await;
 }
 
+#[cfg_attr(bjj_skip_db_tests, ignore = "BJJ_DATABASE_URL is not set")]
 #[tokio::test]
 async fn commit_in_flight_survives_the_caller_being_cancelled() {
     let f = fixture!(1);

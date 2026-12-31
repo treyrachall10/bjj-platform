@@ -150,7 +150,7 @@ Decisions and rules: [ADR-0005](../docs/adr/0005-postgres-access-and-unit-of-wor
 
 ### Database tests
 
-Start the database and export the URL; without `BJJ_DATABASE_URL` the database tests print a note and return.
+Start the database and export the URL. Without `BJJ_DATABASE_URL`, `cargo test --workspace --locked` ignores the database tests with the reason `BJJ_DATABASE_URL is not set`, unless `REQUIRE_DB_TESTS=1`, in which case they fail. See [`docs/TESTING.md`](../docs/TESTING.md).
 
 ```bash
 docker compose up -d --wait            # from the repository root

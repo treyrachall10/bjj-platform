@@ -1,8 +1,7 @@
 //! Shared helpers for the integration tests.
 //!
 //! Database-backed tests run against the Compose PostgreSQL (`docker compose up -d --wait`) and
-//! read its URL from `BJJ_DATABASE_URL`. Without that variable they print a note and return, so
-//! `cargo test` still works on a machine with no database; CI and the M1 validation set it.
+//! read its URL from `BJJ_DATABASE_URL`. Skip and require behaviour is [`bjj_test_support::database_url`].
 
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used)] // each test binary uses a different subset
 
@@ -28,13 +27,7 @@ pub fn connect(url: &str, max_connections: u32, meter: &Meter) -> Database {
 }
 
 pub fn database_url() -> Option<String> {
-    let url = std::env::var("BJJ_DATABASE_URL")
-        .ok()
-        .filter(|u| !u.is_empty());
-    if url.is_none() {
-        eprintln!("BJJ_DATABASE_URL is not set; skipping database test");
-    }
-    url
+    bjj_test_support::database_url()
 }
 
 /// Meter backed by an in-memory exporter, so tests read what the code under test recorded.

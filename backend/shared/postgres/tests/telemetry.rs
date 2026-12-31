@@ -22,11 +22,12 @@ use tracing_subscriber::{
 
 macro_rules! fixture {
     ($max:expr) => {{
-        let Some(url) = database_url() else { return };
+        let url = database_url().expect("BJJ_DATABASE_URL");
         Fixture::new(&url, $max).await
     }};
 }
 
+#[cfg_attr(bjj_skip_db_tests, ignore = "BJJ_DATABASE_URL is not set")]
 #[tokio::test]
 async fn pool_metrics_report_connection_state_and_maximum() {
     let f = fixture!(3);
@@ -61,6 +62,7 @@ async fn pool_metrics_report_connection_state_and_maximum() {
     drop(held);
 }
 
+#[cfg_attr(bjj_skip_db_tests, ignore = "BJJ_DATABASE_URL is not set")]
 #[tokio::test]
 async fn operation_duration_is_recorded_per_operation() {
     let f = fixture!(5);
@@ -79,6 +81,7 @@ async fn operation_duration_is_recorded_per_operation() {
     }
 }
 
+#[cfg_attr(bjj_skip_db_tests, ignore = "BJJ_DATABASE_URL is not set")]
 #[tokio::test]
 async fn metric_attributes_never_contain_sql_text_or_values() {
     let f = fixture!(5);
@@ -134,6 +137,7 @@ async fn metric_attributes_never_contain_sql_text_or_values() {
     f.drop_schemas(&[schema]).await;
 }
 
+#[cfg_attr(bjj_skip_db_tests, ignore = "BJJ_DATABASE_URL is not set")]
 #[tokio::test]
 async fn transaction_failures_count_real_failures_only() {
     let f = fixture!(5);
@@ -183,6 +187,7 @@ async fn begin_failure_is_counted_and_reports_unavailable() {
     );
 }
 
+#[cfg_attr(bjj_skip_db_tests, ignore = "BJJ_DATABASE_URL is not set")]
 #[tokio::test]
 async fn ping_succeeds_against_a_running_database() {
     let f = fixture!(1);
@@ -307,6 +312,7 @@ fn capture() -> (Capture, tracing::subscriber::DefaultGuard) {
     (capture, tracing::subscriber::set_default(subscriber))
 }
 
+#[cfg_attr(bjj_skip_db_tests, ignore = "BJJ_DATABASE_URL is not set")]
 #[tokio::test]
 async fn database_call_is_a_child_span_without_values() {
     let f = fixture!(1);
@@ -344,6 +350,7 @@ async fn database_call_is_a_child_span_without_values() {
     assert_eq!(db.fields["db.operation.name"], "probe");
 }
 
+#[cfg_attr(bjj_skip_db_tests, ignore = "BJJ_DATABASE_URL is not set")]
 #[tokio::test]
 async fn ping_records_a_duration_but_creates_no_span() {
     let f = fixture!(1);
@@ -365,6 +372,7 @@ async fn ping_records_a_duration_but_creates_no_span() {
     );
 }
 
+#[cfg_attr(bjj_skip_db_tests, ignore = "BJJ_DATABASE_URL is not set")]
 #[tokio::test]
 async fn sql_text_is_never_logged() {
     let f = fixture!(1);

@@ -1,0 +1,10 @@
+[package]
+name = "bjj-test-support"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Shared test helpers: database-test skip policy for local runs and CI"
+
+[lints]
+workspace = true
